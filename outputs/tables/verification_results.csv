@@ -1,10 +1,9 @@
 test,result,detail
-Road-time equation,PASS,2 km at 36 km/h must take 200 seconds.
-Arrival during green,PASS,An arrival after the red interval has zero red-light wait.
-Arrival during red,PASS,"At 10 seconds into a 35-second red phase, 25 seconds remain."
-Seed reproducibility,PASS,Identical seeds produce identical simulation samples.
-Nonnegative waiting times,PASS,No simulated traffic-light waiting time can be negative.
-Waiting time bounded by red phase,PASS,A vehicle cannot wait longer than the sampled red phase.
-Uniform-arrival waiting-time check,PASS,Simulated mean=12.254s; theoretical mean=12.250s.
-Valid phase input,PASS,"12636 complete, positive red-green pairs extracted from the raw source data."
-Raw phase-pair structure,PASS,Raw input contains positive observed red-green phase pairs.
+Road-time equation,PASS,The model function must return 200 seconds for 2 km at 36 km/h.
+Signal wait during red,PASS,The model function must return the 25 seconds remaining in a 35-second red phase.
+Signal wait during green,PASS,The model function must return zero wait when arrival is after the red phase.
+Seed reproducibility,PASS,Identical seeds produce identical signal-wait samples.
+Waiting-time bounds,PASS,Every sampled wait is nonnegative and no longer than its sampled red phase.
+Cycle duration weighting,PASS,A 60-second cycle should be selected about 2/3 of the time; observed=0.668.
+Expected mean signal wait,PASS,Simulated mean=12.979s; time-weighted theoretical mean=12.978s.
+Valid phase input,PASS,"12,636 complete, finite, positive red-green pairs are available."

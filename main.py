@@ -306,6 +306,8 @@ def road_time_seconds(distance_km: float, speed_kmh: float) -> float:
 
 
 def gamma_parameters(mean: float, variance: float) -> tuple[float, float]:
+    if mean <= 0 or variance <= 0:
+        raise ValueError("Mean and variance must be greater than zero.")
     shape = mean * mean / variance
     scale = variance / mean
     return shape, scale
@@ -317,20 +319,76 @@ def sample_phase_pairs(
     phase_source: np.ndarray | dict[str, tuple[float, float]],
     red_factor: float = 1.0,
 ) -> tuple[np.ndarray, np.ndarray]:
+    if count < 0:
+        raise ValueError("Sample count cannot be negative.")
     if red_factor <= 0:
         raise ValueError("Red phase multiplier must be greater than zero.")
+    if count == 0:
+        return np.empty(0, dtype=float), np.empty(0, dtype=float)
+
     if isinstance(phase_source, np.ndarray):
-        indices = rng.integers(0, len(phase_source), size=count)
-        selected = phase_source[indices]
+        pairs = np.asarray(phase_source, dtype=float)
+        if pairs.ndim != 2 or pairs.shape[1] != 2 or len(pairs) == 0:
+            raise ValueError("Raw phase data must contain red-green pairs.")
+        if not np.all(np.isfinite(pairs)) or not np.all(pairs > 0):
+            raise ValueError("Raw red-green phase durations must be finite and positive.")
+        cycle_lengths = pairs[:, 0] * red_factor + pairs[:, 1]
+        probabilities = cycle_lengths / np.sum(cycle_lengths)
+        indices = rng.choice(len(pairs), size=count, p=probabilities)
+        selected = pairs[indices]
         return selected[:, 0] * red_factor, selected[:, 1]
 
     red_mean, red_variance = phase_source["red"]
     green_mean, green_variance = phase_source["green"]
     red_shape, red_scale = gamma_parameters(red_mean, red_variance)
     green_shape, green_scale = gamma_parameters(green_mean, green_variance)
-    red = rng.gamma(red_shape, red_scale, size=count) * red_factor
-    green = rng.gamma(green_shape, green_scale, size=count)
+    red_mean *= red_factor
+    red_scale *= red_factor
+
+    red_size_bias_probability = red_mean / (red_mean + green_mean)
+    red_is_size_biased = rng.random(count) < red_size_bias_probability
+    red_shapes = np.where(red_is_size_biased, red_shape + 1.0, red_shape)
+    green_shapes = np.where(red_is_size_biased, green_shape, green_shape + 1.0)
+    red = rng.gamma(red_shapes, red_scale)
+    green = rng.gamma(green_shapes, green_scale)
     return red, green
+
+
+def calculate_signal_wait(
+    red_seconds: float | np.ndarray,
+    arrival_offset_seconds: float | np.ndarray,
+) -> float | np.ndarray:
+    red = np.asarray(red_seconds, dtype=float)
+    arrival_offset = np.asarray(arrival_offset_seconds, dtype=float)
+    if not np.all(np.isfinite(red)) or not np.all(np.isfinite(arrival_offset)):
+        raise ValueError("Signal times must be finite.")
+    if np.any(red < 0) or np.any(arrival_offset < 0):
+        raise ValueError("Signal times cannot be negative.")
+    wait = np.maximum(red - arrival_offset, 0.0)
+    return float(wait) if wait.ndim == 0 else wait
+
+
+def expected_mean_signal_wait(
+    phase_source: np.ndarray | dict[str, tuple[float, float]],
+    red_factor: float = 1.0,
+) -> float:
+    if red_factor <= 0:
+        raise ValueError("Red phase multiplier must be greater than zero.")
+    if isinstance(phase_source, np.ndarray):
+        pairs = np.asarray(phase_source, dtype=float)
+        if pairs.ndim != 2 or pairs.shape[1] != 2 or len(pairs) == 0:
+            raise ValueError("Raw phase data must contain red-green pairs.")
+        red = pairs[:, 0] * red_factor
+        green = pairs[:, 1]
+        if not np.all(np.isfinite(pairs)) or not np.all(pairs > 0):
+            raise ValueError("Raw red-green phase durations must be finite and positive.")
+        return float(np.sum(red ** 2) / (2.0 * np.sum(red + green)))
+
+    red_mean, red_variance = phase_source["red"]
+    green_mean, _ = phase_source["green"]
+    adjusted_mean = red_mean * red_factor
+    adjusted_variance = red_variance * red_factor ** 2
+    return float((adjusted_variance + adjusted_mean ** 2) / (2.0 * (adjusted_mean + green_mean)))
 
 
 def intersection_waits(
@@ -341,8 +399,7 @@ def intersection_waits(
 ) -> np.ndarray:
     red, green = sample_phase_pairs(count, rng, phase_source, red_factor)
     arrival_offset = rng.random(count) * (red + green)
-    return np.maximum(red - arrival_offset, 0.0)
-
+    return np.asarray(calculate_signal_wait(red, arrival_offset), dtype=float)
 
 def route_free_flow_time(segments: list[dict[str, float]]) -> float:
     return sum(
@@ -450,78 +507,74 @@ def run_verification(phase_source: np.ndarray | dict[str, tuple[float, float]]) 
     add(
         "Road-time equation",
         math.isclose(road_time_seconds(2.0, 36.0), 200.0, abs_tol=1e-9),
-        "2 km at 36 km/h must take 200 seconds.",
+        "The model function must return 200 seconds for 2 km at 36 km/h.",
     )
     add(
-        "Arrival during green",
-        math.isclose(max(35.0 - 40.0, 0.0), 0.0, abs_tol=1e-9),
-        "An arrival after the red interval has zero red-light wait.",
+        "Signal wait during red",
+        math.isclose(calculate_signal_wait(35.0, 10.0), 25.0, abs_tol=1e-9),
+        "The model function must return the 25 seconds remaining in a 35-second red phase.",
     )
     add(
-        "Arrival during red",
-        math.isclose(max(35.0 - 10.0, 0.0), 25.0, abs_tol=1e-9),
-        "At 10 seconds into a 35-second red phase, 25 seconds remain.",
+        "Signal wait during green",
+        math.isclose(calculate_signal_wait(35.0, 40.0), 0.0, abs_tol=1e-9),
+        "The model function must return zero wait when arrival is after the red phase.",
     )
+
     rng_a = np.random.default_rng(123)
     rng_b = np.random.default_rng(123)
-    wait_a = intersection_waits(1000, rng_a, phase_source)
-    wait_b = intersection_waits(1000, rng_b, phase_source)
+    wait_a = intersection_waits(5000, rng_a, phase_source)
+    wait_b = intersection_waits(5000, rng_b, phase_source)
     add(
         "Seed reproducibility",
         bool(np.array_equal(wait_a, wait_b)),
-        "Identical seeds produce identical simulation samples.",
+        "Identical seeds produce identical signal-wait samples.",
     )
+
+    sample_rng = np.random.default_rng(321)
+    sample_red, sample_green = sample_phase_pairs(20_000, sample_rng, phase_source)
+    sample_offset = sample_rng.random(20_000) * (sample_red + sample_green)
+    sample_wait = np.asarray(calculate_signal_wait(sample_red, sample_offset), dtype=float)
+    bounded = bool(np.all(sample_wait >= 0) and np.all(sample_wait <= sample_red))
     add(
-        "Nonnegative waiting times",
-        bool(np.all(wait_a >= 0)),
-        "No simulated traffic-light waiting time can be negative.",
+        "Waiting-time bounds",
+        bounded,
+        "Every sampled wait is nonnegative and no longer than its sampled red phase.",
     )
-    check_rng = np.random.default_rng(321)
-    check_red, check_green = sample_phase_pairs(5000, check_rng, phase_source)
-    check_offset = check_rng.random(5000) * (check_red + check_green)
-    check_wait = np.maximum(check_red - check_offset, 0.0)
+
+    known_pairs = np.asarray([[10.0, 20.0], [20.0, 40.0]])
+    bias_rng = np.random.default_rng(456)
+    sampled_red, _ = sample_phase_pairs(60_000, bias_rng, known_pairs)
+    observed_long_cycle_share = float(np.mean(sampled_red == 20.0))
     add(
-        "Waiting time bounded by red phase",
-        bool(np.all(check_wait <= check_red)) and bool(np.all(check_green > 0)),
-        "A vehicle cannot wait longer than the sampled red phase.",
+        "Cycle duration weighting",
+        abs(observed_long_cycle_share - (2.0 / 3.0)) < 0.01,
+        f"A 60-second cycle should be selected about 2/3 of the time; observed={observed_long_cycle_share:.3f}.",
     )
-    fixed_cycle = np.asarray([[35.0, 15.0]], dtype=float)
-    expected_wait = 35.0 ** 2 / (2.0 * (35.0 + 15.0))
-    estimated_wait = float(np.mean(intersection_waits(100_000, np.random.default_rng(777), fixed_cycle)))
+
+    expected_wait = expected_mean_signal_wait(phase_source)
+    simulated_wait = float(np.mean(intersection_waits(200_000, np.random.default_rng(777), phase_source)))
     add(
-        "Uniform-arrival waiting-time check",
-        abs(estimated_wait - expected_wait) < 0.15,
-        f"Simulated mean={estimated_wait:.3f}s; theoretical mean={expected_wait:.3f}s.",
+        "Expected mean signal wait",
+        abs(simulated_wait - expected_wait) < 0.12,
+        f"Simulated mean={simulated_wait:.3f}s; time-weighted theoretical mean={expected_wait:.3f}s.",
     )
+
     if isinstance(phase_source, np.ndarray):
-        valid = bool(np.all(phase_source > 0))
-        detail = f"{len(phase_source)} complete, positive red-green pairs extracted from the raw source data."
+        valid = (
+            phase_source.ndim == 2
+            and phase_source.shape[1] == 2
+            and len(phase_source) > 0
+            and bool(np.all(np.isfinite(phase_source)))
+            and bool(np.all(phase_source > 0))
+        )
+        detail = f"{len(phase_source):,} complete, finite, positive red-green pairs are available."
     else:
-        valid = all(mean > 0 and variance > 0 for mean, variance in phase_source.values())
+        valid = (
+            set(phase_source) == {"red", "green"}
+            and all(mean > 0 and variance > 0 for mean, variance in phase_source.values())
+        )
         detail = "Published red and green means and variances are positive."
     add("Valid phase input", valid, detail)
-    if isinstance(phase_source, dict):
-        sample_rng = np.random.default_rng(888)
-        sample_red, sample_green = sample_phase_pairs(100_000, sample_rng, phase_source)
-        red_mean, red_variance = phase_source["red"]
-        green_mean, green_variance = phase_source["green"]
-        moment_ok = (
-            abs(float(np.mean(sample_red)) - red_mean) < 0.15
-            and abs(float(np.mean(sample_green)) - green_mean) < 0.08
-            and abs(float(np.var(sample_red, ddof=1)) - red_variance) < 1.0
-            and abs(float(np.var(sample_green, ddof=1)) - green_variance) < 0.2
-        )
-        detail = (
-            f"Sampled red mean={np.mean(sample_red):.2f}s vs {red_mean:.2f}s; "
-            f"green mean={np.mean(sample_green):.2f}s vs {green_mean:.2f}s."
-        )
-        add("Published phase moments reproduced", moment_ok, detail)
-    else:
-        add(
-            "Raw phase-pair structure",
-            bool(np.all(phase_source[:, 0] > 0) and np.all(phase_source[:, 1] > 0)),
-            "Raw input contains positive observed red-green phase pairs.",
-        )
     return checks
 
 
@@ -544,7 +597,7 @@ def plot_conceptual_model(path: Path) -> None:
         (0.35, 4.2, 2.1, 1.0, "Route inputs\nDistance and speed"),
         (3.25, 4.2, 2.1, 1.0, "Road travel time\nDistance / speed"),
         (0.35, 2.0, 2.1, 1.0, "ETH Zurich signal data\nObserved red / green"),
-        (3.25, 2.0, 2.1, 1.0, "Random signal wait\nArrival within cycle"),
+        (3.25, 2.0, 2.1, 1.0, "Random signal wait\nWeighted cycle sample\nRandom arrival offset"),
         (6.35, 3.1, 2.1, 1.0, "Total trip time\nRoad time + waits"),
         (6.35, 0.65, 2.1, 1.0, "Repeat simulation\nMonte Carlo runs"),
         (9.25, 0.65, 1.8, 1.0, "ETA distribution\nMean, P90, P95"),
@@ -553,7 +606,7 @@ def plot_conceptual_model(path: Path) -> None:
     for x, y, width, height, label in nodes:
         patch = plt.Rectangle((x, y), width, height, facecolor="#f4f6f8", edgecolor="#243447", linewidth=1.4)
         ax.add_patch(patch)
-        ax.text(x + width / 2, y + height / 2, label, ha="center", va="center", fontsize=9)
+        ax.text(x + width / 2, y + height / 2, label, ha="center", va="center", fontsize=8.5)
     arrows = [
         ((2.45, 4.7), (3.25, 4.7)),
         ((2.45, 2.5), (3.25, 2.5)),
@@ -691,6 +744,7 @@ def make_source_statistics(
     phase_source: np.ndarray | dict[str, tuple[float, float]],
     file_statistics: list[dict[str, str | int]],
 ) -> list[dict[str, float | int | str]]:
+    expected_wait = expected_mean_signal_wait(phase_source)
     if isinstance(phase_source, np.ndarray):
         file_names = "; ".join(str(row["file"]) for row in file_statistics)
         date_ranges = "; ".join(
@@ -707,6 +761,8 @@ def make_source_statistics(
                 "sample_count": len(phase_source),
                 "mean_seconds": float(np.mean(phase_source[:, 0])),
                 "variance_seconds_squared": float(np.var(phase_source[:, 0], ddof=1)),
+                "expected_wait_per_signal_seconds": expected_wait,
+                "cycle_sampling": "weighted by red plus green duration",
                 "data_basis": data_basis,
             },
             {
@@ -714,6 +770,8 @@ def make_source_statistics(
                 "sample_count": len(phase_source),
                 "mean_seconds": float(np.mean(phase_source[:, 1])),
                 "variance_seconds_squared": float(np.var(phase_source[:, 1], ddof=1)),
+                "expected_wait_per_signal_seconds": expected_wait,
+                "cycle_sampling": "weighted by red plus green duration",
                 "data_basis": data_basis,
             },
         ]
@@ -723,6 +781,8 @@ def make_source_statistics(
             "sample_count": "not reported in summary source",
             "mean_seconds": mean,
             "variance_seconds_squared": variance,
+            "expected_wait_per_signal_seconds": expected_wait,
+            "cycle_sampling": "length-biased Gamma approximation",
             "data_basis": "published empirical summary; moments are used for Gamma approximation, not raw records",
         }
         for phase, (mean, variance) in phase_source.items()
@@ -743,6 +803,7 @@ def write_results_note(
         f"Data mode: `{data_mode}`",
         f"Monte Carlo runs per route: `{runs:,}`",
         f"Departure time used for displayed ETAs: `{DEPARTURE.strftime('%H:%M:%S')}`",
+        "Cycle sampling: cycles are selected in proportion to their duration, then the arrival position is sampled uniformly within the selected cycle.",
         "",
         "## Route results",
         "",
@@ -787,7 +848,9 @@ def write_results_note(
         "",
         "The signal-phase input is sourced from ETH Zurich research data or published empirical summary statistics. The sample route distances, average speeds, and intersection counts are illustrative assumptions. The resulting route ETAs are scenario simulations, not measured travel times for a Philippine road. The data describes a single actuated Zurich intersection, so it does not establish the signal timing at other intersections.",
         "",
-        "In summary mode, the Gamma distributions are moment-matched to the published red and green means and variances. Their shape is an explicit modeling assumption. In raw-data mode, actual observed red-green phase pairs from all four CSV files are sampled with replacement. The model uses one representative signal column (`sg1`) and the 07:00-10:00 period for every file.",
+        "Cycles are selected in proportion to their duration before the vehicle arrival offset is sampled uniformly within the selected cycle. This accounts for the greater chance that a random-time arrival occurs during a longer cycle.",
+        "In summary mode, the Gamma distributions are moment-matched to the published red and green means and variances, with an exact length-biased sampling step for independent Gamma phases. In raw-data mode, actual observed red-green phase pairs from all four CSV files are sampled with replacement and weighted by cycle duration. The model uses one representative signal column (`sg1`) and the 07:00-10:00 period for every file.",
+        "Queue length and queue-clearance time are not modeled because the selected signal data does not provide matched queue counts or clearance observations for `sg1`. The results represent signal-phase waiting only, not total queueing delay.",
     ])
     path.write_text("\n".join(lines), encoding="utf-8")
 
