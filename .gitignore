@@ -1,5 +1,7 @@
 __pycache__/
 *.py[cod]
-.data_cache/
+.venv/
+outputs/*
+!outputs/.gitkeep
 data/raw/*.csv
-data/raw/*.zip
+!data/raw/README.md

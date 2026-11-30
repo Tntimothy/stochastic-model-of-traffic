@@ -1,5 +1,5 @@
-file,rows_read,peak_window_rows,valid_signal_rows,invalid_signal_rows,days_with_observations,first_date,last_date,complete_red_green_pairs
-intersection_data_set_jan_01_15.csv,1275758,162000,162000,0,15,2019-01-01,2019-01-15,3234
-intersection_data_set_jan_16_31.csv,1382220,172800,172800,0,16,2019-01-16,2019-01-31,3421
-intersection_data_set_feb_01_15.csv,1295567,162000,162000,0,15,2019-02-01,2019-02-15,3203
-intersection_data_set_feb_16_28.csv,1122877,140400,140400,0,13,2019-02-16,2019-02-28,2778
+file,first_date,last_date,days,rows_read,peak_window_rows,valid_signal_rows,invalid_signal_rows,complete_red_green_pairs
+intersection_data_set_jan_01_15.csv,2019-01-01,2019-01-15,15,1275758,162000,162000,0,3234
+intersection_data_set_jan_16_31.csv,2019-01-16,2019-01-31,16,1382220,172800,172800,0,3421
+intersection_data_set_feb_01_15.csv,2019-02-01,2019-02-15,15,1295567,162000,162000,0,3203
+intersection_data_set_feb_16_28.csv,2019-02-16,2019-02-28,13,1122877,140400,140400,0,2778
