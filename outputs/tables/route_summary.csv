@@ -1,0 +1,3 @@
+route,free_flow_minutes,signal_count,mean_signal_delay_seconds,mean_travel_minutes,median_travel_minutes,std_travel_minutes,p90_travel_minutes,p95_travel_minutes,min_travel_minutes,max_travel_minutes,mean_eta,p90_eta,signal_data_mode
+Local streets,12.0,4,50.29628004966404,12.838271334161067,12.81246073923731,0.4116076709413289,13.386149697302693,13.559159799411551,12.0,14.526990830666609,08:12:50,08:13:23,raw_ETH_dataset_all_four_files
+Highway,12.0,1,12.430274622313023,12.20717124370522,12.163066053544101,0.20453865597076643,12.494917333809896,12.550893025881381,12.0,13.025500584393875,08:12:12,08:12:29,raw_ETH_dataset_all_four_files

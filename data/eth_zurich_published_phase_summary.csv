@@ -1,0 +1,4 @@
+phase,mean_seconds,variance_seconds_squared,source_period,source_scope,source_reference
+red,35.19,38.46,"15 days in January 2019; 07:00-10:00 peak period","Published signal timing summary for the Zurich case study","Genser et al. (2020), DOI 10.3929/ethz-b-000443746"
+green,14.76,6.43,"15 days in January 2019; 07:00-10:00 peak period","Published signal timing summary for the Zurich case study","Genser et al. (2020), DOI 10.3929/ethz-b-000443746"
+cycle,49.94,30.75,"15 days in January 2019; 07:00-10:00 peak period","Published signal timing summary for the Zurich case study","Genser et al. (2020), DOI 10.3929/ethz-b-000443746"

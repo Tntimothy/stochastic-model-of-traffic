@@ -1,0 +1,5 @@
+route_id,segment_id,distance_km,average_speed_kmh,signals_after_segment,input_basis
+Local streets,1,2.0,30,1,illustrative route assumption; replace with measured local data
+Local streets,2,4.0,30,3,illustrative route assumption; replace with measured local data
+Highway,1,4.0,40,0,illustrative route assumption; replace with measured local data
+Highway,2,4.0,40,1,illustrative route assumption; replace with measured local data
