@@ -19,8 +19,8 @@ from mathutils import Euler
 DATA = json.loads((Path(bpy.data.filepath).parent / "animation.json").read_text(encoding="utf-8"))
 FPS, SPEED, FRAMES = DATA["fps"], DATA["speed"], DATA["frames"]
 START = datetime.fromisoformat(DATA["clock_start"])
-ROWS = [("west", "From west", "sg1", "sg1"), ("east", "From east", "sg4", "sg4 · sg5"),
-        ("north", "From north", "sg2", "sg2"), ("south", "From south", "sg6", "sg6")]
+ROWS = [("west", "sg1"), ("east", "sg4"), ("north", "sg2"), ("south", "sg6")]  # approach, the light its card follows
+LIGHT_NAMES, ROAD_NAMES = DATA["light_names"], DATA["road_names"]
 
 
 def hex_color(h: str, alpha: float = 1.0) -> tuple:
@@ -136,12 +136,13 @@ def draw():
             continue
         green, left, _ = phase(name, f)
         secs = f"{left:.0f} s" if left >= 0 else ""
-        name_w = width(MEDIUM, name, 13 * s)
+        label = LIGHT_NAMES[name]
+        name_w = width(MEDIUM, label, 13 * s)
         w = 40 * s + name_w + width(BODY, secs, 13 * s)
         x0 = pos.x - w / 2
         rounded(x0, pos.y - 12 * s, w, 26 * s, 13 * s, SURFACE)
         rounded(x0 + 10 * s, pos.y - 3.5 * s, 8 * s, 8 * s, 4 * s, GREEN if green else RED)
-        text(MEDIUM, x0 + 24 * s, pos.y - 4 * s, name, 13 * s, TEXT)
+        text(MEDIUM, x0 + 24 * s, pos.y - 4 * s, label, 13 * s, TEXT)
         text(BODY, x0 + 30 * s + name_w, pos.y - 4 * s, secs, 13 * s, MUTED)
 
     # Panel, top-left.
@@ -162,14 +163,13 @@ def draw():
     text(BODY, x, y, f"Real signal log · {ON_ROAD[f]} simulated cars", 13 * s, MUTED)
     y -= 22 * s
 
-    for approach, label, signal, signal_label in ROWS:
+    for approach, signal in ROWS:
         y -= row_h
         rounded(x - 4 * s, y, pw - 2 * pad + 8 * s, row_h, 14 * s, SURFACE)
         green, left, frac = phase(signal, f)
         rx, ry = x + 10 * s, y + row_h - 26 * s
         rounded(rx, ry + 2 * s, 9 * s, 9 * s, 4.5 * s, GREEN if green else RED)
-        text(MEDIUM, rx + 17 * s, ry, label, 15 * s, TEXT)
-        text(BODY, x + pw - 2 * pad - 6 * s - width(BODY, signal_label, 12 * s), ry + 1 * s, signal_label, 12 * s, MUTED)
+        text(MEDIUM, rx + 17 * s, ry, ROAD_NAMES[approach], 15 * s, TEXT)
         state = "Green" if green else "Red"
         text(DISPLAY, rx, ry - 26 * s, f"{state} for {left:.0f} s" if left >= 0 else state, 17 * s, TEXT)
         bar_w = pw - 2 * pad - 20 * s
@@ -182,7 +182,7 @@ def draw():
         y -= gap
 
     y -= 24 * s
-    text(BODY, x, y, f"ETA model expects {DATA['model_wait_sg1']:.1f} s at sg1", 13 * s, MUTED)
+    text(BODY, x, y, f"ETA model expects {DATA['model_wait_sg1']:.1f} s at {LIGHT_NAMES['sg1']}", 13 * s, MUTED)
 
     # Controls hint, bottom centre.
     hint = "Space  pause      Scroll  zoom      Middle-drag  orbit      Shift + `  fly"

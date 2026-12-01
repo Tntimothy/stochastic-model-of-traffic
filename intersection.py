@@ -31,6 +31,9 @@ APPROACHES = {
     "north": {"kmh": 30, "detector": "d4", "moves": [("sg2", "west")]},
     "south": {"kmh": 30, "detector": "d6", "moves": [("sg6", "north"), ("sg6", "west"), ("sg6", "east")]},
 }
+# Readable names for the paper's signal numbers (Genser et al. 2023, Fig. 3).
+LIGHT_NAMES = {"sg1": "West (1)", "sg2": "North (2)", "sg4": "East (4)", "sg5": "East turn (5)", "sg6": "South (6)"}
+ROAD_NAMES = {"west": "West (1)", "east": "East (4, 5)", "north": "North (2)", "south": "South (6)"}
 ENTRY = {"west": (0, CY + LANE), "east": (MAP_W, CY - LANE), "north": (CX - LANE, TOP), "south": (CX + LANE, BOTTOM)}
 STOP = {"west": CX - ROAD, "east": MAP_W - CX - ROAD, "north": CY - ROAD - TOP, "south": BOTTOM - CY - ROAD}  # entry -> stop line, px
 PATHS = {
@@ -154,9 +157,14 @@ def draw(screen, fonts, cars, signals, t, t0, speed, paused, rates, waits, model
     # Signal heads beside each stop line.
     heads = {"sg1": (CX - ROAD - 10, CY + ROAD + 10), "sg4": (CX + ROAD + 10, CY - ROAD - 10), "sg5": (CX + ROAD + 38, CY - ROAD - 10),
              "sg2": (CX - ROAD - 10, CY - ROAD - 10), "sg6": (CX + ROAD + 10, CY + ROAD + 10)}
-    for name, pos in heads.items():
-        pygame.draw.circle(screen, GREEN if signals[name][second] else RED, pos, 6)
-        text(name, small, MUTED, (pos[0] - 9, pos[1] + (8 if pos[1] > CY else -24)))
+    for name, (px, py) in heads.items():
+        pygame.draw.circle(screen, GREEN if signals[name][second] else RED, (px, py), 6)
+        label = LIGHT_NAMES[name]
+        lw = small.size(label)[0]
+        if name == "sg5":  # shares a corner with sg4: put its label beside the dot
+            text(label, small, MUTED, (px + 10, py - 8))
+        else:
+            text(label, small, MUTED, (px - lw / 2 - (lw / 2 - 8 if name == "sg4" else 0), py + (8 if py > CY else -24)))
 
     for queue in cars.values():
         for car in queue:
@@ -165,7 +173,6 @@ def draw(screen, fonts, cars, signals, t, t0, speed, paused, rates, waits, model
             pygame.draw.rect(screen, WAITING if car["stopped"] else TEXT, (x - w / 2, y - h / 2, w, h), border_radius=3)
 
     # Side panel: one row per approach.
-    labels = {"west": "From west · sg1", "east": "From east · sg4/sg5", "north": "From north · sg2", "south": "From south · sg6"}
     y = 104
     text("Approaches", fonts["title"], TEXT, (MAP_W + 30, y))
     y += 40
@@ -173,14 +180,14 @@ def draw(screen, fonts, cars, signals, t, t0, speed, paused, rates, waits, model
         pygame.draw.rect(screen, SURFACE, (MAP_W + 24, y, W - MAP_W - 48, 96), border_radius=14)
         green = signals[spec["moves"][0][0]][second]
         pygame.draw.circle(screen, GREEN if green else RED, (MAP_W + 44, y + 22), 5)
-        text(labels[approach], body, TEXT, (MAP_W + 58, y + 11))
+        text(ROAD_NAMES[approach], body, TEXT, (MAP_W + 58, y + 11))
         source = f"{spec['detector']} detector" if spec["detector"] else "assumed = east, no detector"
         text(f"{rates[approach] * 3600:.0f} cars/h ({source}) · {spec['kmh']} km/h", small, MUTED, (MAP_W + 40, y + 40))
         done = waits[approach]
         avg = f"avg wait {np.mean(done):.1f} s over {len(done)} car{'' if len(done) == 1 else 's'}" if done else "no cars through yet"
         text(avg, small, MUTED, (MAP_W + 40, y + 62))
         y += 106
-    text(f"ETA model's expected wait at sg1, same morning: {model_wait:.1f} s", small, MUTED, (MAP_W + 30, y + 4))
+    text(f"Model's expected wait at West (1): {model_wait:.1f} s", small, MUTED, (MAP_W + 30, y + 4))
 
     text("Space pause · Up/Down speed · Esc quit", small, MUTED, (24, H - 34))
     text("Off-white driving · yellow stopped at red", small, MUTED, (MAP_W - 280, H - 34))
