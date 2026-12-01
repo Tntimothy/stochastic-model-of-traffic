@@ -34,6 +34,14 @@ Run the simulation:
 python main.py
 ```
 
+Watch the model run live (pygame window):
+
+```powershell
+python visualize.py
+```
+
+Each lane is one Monte Carlo run: the car drives each segment at its average speed and stops at red lights for exactly the model's waiting time `W = MAX(R_i - U, 0)`. Lights are spread evenly within each segment for display; the model itself only uses their count. Controls: Space pause, Up/Down speed, R new runs, Esc quit. Options: `--runs-per-route 1-5`, `--speed 30`, `--seed 42`. If the raw ETH CSVs are absent, signal cycles are drawn from a Gamma approximation of `outputs/tables/phase_input_statistics.csv`, and the window says so.
+
 Alternatively, try the optional archive helper:
 
 ```powershell
