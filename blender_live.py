@@ -4,6 +4,7 @@ Opened by live_3d.py:  blender outputs/blender/intersection_3d.blend --python bl
 """
 import json
 import math
+from functools import lru_cache
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -11,37 +12,49 @@ import blf
 import bpy
 import gpu
 import numpy as np
-from mathutils import Euler
 from bpy_extras import view3d_utils
 from gpu_extras.batch import batch_for_shader
+from mathutils import Euler
 
 DATA = json.loads((Path(bpy.data.filepath).parent / "animation.json").read_text(encoding="utf-8"))
 FPS, SPEED, FRAMES = DATA["fps"], DATA["speed"], DATA["frames"]
 START = datetime.fromisoformat(DATA["clock_start"])
-ROWS = [("west", "From west", "sg1", "sg1"), ("east", "From east", "sg4", "sg4/sg5"),
+ROWS = [("west", "From west", "sg1", "sg1"), ("east", "From east", "sg4", "sg4 · sg5"),
         ("north", "From north", "sg2", "sg2"), ("south", "From south", "sg6", "sg6")]
 
 
 def hex_color(h: str, alpha: float = 1.0) -> tuple:
-    return (*(int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)), alpha)
+    """Hex -> overlay colour. The viewport shows overlay value v as about v ** 0.68 (measured from screenshots)."""
+    return (*((int(h[i:i + 2], 16) / 255) ** 1.47 for i in (1, 3, 5)), alpha)
 
 
-PANEL, TEXT, MUTED = (0.004, 0.004, 0.005, 0.92), hex_color("#ECEBE8"), hex_color("#8A8A8A")  # near-black after the viewport's colour transform
-RED, GREEN = hex_color("#E06A5A"), hex_color("#8FBF88")
-SHADER = gpu.shader.from_builtin("UNIFORM_COLOR")
+# Pastel Blocks tokens (DESIGN.md, dark mode).
+BG, SURFACE, TRACK = hex_color("#0D0D0F"), hex_color("#17171A"), hex_color("#222226")
+TEXT, MUTED = hex_color("#ECEBE8"), hex_color("#8A8A8A")
+RED, GREEN, SAGE_CHIP, INK = hex_color("#E06A5A"), hex_color("#8FBF88"), hex_color("#C3DDBF"), hex_color("#1A1A1A")
+FILL = gpu.shader.from_builtin("UNIFORM_COLOR")
+
+
+def load_font(name: str) -> int:
+    font = blf.load(str(Path(__file__).resolve().parent / "assets" / "fonts" / name))
+    return font if font != -1 else 0  # fall back to Blender's UI font
+
+
+DISPLAY, BODY, MEDIUM = load_font("Rubik-Medium.ttf"), load_font("MPLUSRounded1c-Regular.ttf"), load_font("MPLUSRounded1c-Medium.ttf")
 
 
 def precompute():
-    """Per-frame signal state, seconds to the next change, queue lengths and running average waits."""
+    """Per-frame signal state, seconds left in the phase, phase length, queues and running average waits."""
     signals = {}
     for name, changes in DATA["signals"].items():
-        state, next_change = np.zeros(FRAMES, int), np.full(FRAMES, -1.0)
+        state, left, total = np.zeros(FRAMES, int), np.full(FRAMES, -1.0), np.full(FRAMES, -1.0)
         for i, (frame, value) in enumerate(changes):
             end = changes[i + 1][0] if i + 1 < len(changes) else FRAMES
             state[frame:end] = value
             if i + 1 < len(changes):
-                next_change[frame:end] = (end - np.arange(frame, end)) / FPS * SPEED
-        signals[name] = (state, next_change)
+                left[frame:end] = (end - np.arange(frame, end)) / FPS * SPEED
+                total[frame:end] = (end - frame) / FPS * SPEED
+        signals[name] = (state, left, total)
     queue = {a: np.zeros(FRAMES, int) for a, *_ in ROWS}
     through, waited = {a: np.zeros(FRAMES) for a, *_ in ROWS}, {a: np.zeros(FRAMES) for a, *_ in ROWS}
     on_road = np.zeros(FRAMES, int)
@@ -63,34 +76,51 @@ for name in DATA["signals"]:
     obj = bpy.data.objects.get(f"{name} housing")
     if obj:
         xs, ys = [v.co.x for v in obj.data.vertices], [v.co.y for v in obj.data.vertices]
-        HEADS[name] = (sum(xs) / len(xs), sum(ys) / len(ys), 7.4 if name == "sg5" else 6.3)  # sg4 and sg5 share a corner
+        HEADS[name] = (sum(xs) / len(xs), sum(ys) / len(ys), 8.8 if name == "sg5" else 6.4)  # sg4 and sg5 share a corner
 
 
-def rect(x, y, w, h, color):
-    batch = batch_for_shader(SHADER, "TRIS", {"pos": [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]}, indices=[(0, 1, 2), (0, 2, 3)])
-    SHADER.uniform_float("color", color)
-    batch.draw(SHADER)
+def rounded(x, y, w, h, r, color):
+    """Filled rounded rectangle."""
+    FILL.uniform_float("color", color)
+    rounded_batch(round(x), round(y), round(w), round(h), round(r)).draw(FILL)
 
 
-def dot(cx, cy, r, color):
-    pts = [(cx, cy)] + [(cx + r * math.cos(2 * math.pi * i / 16), cy + r * math.sin(2 * math.pi * i / 16)) for i in range(17)]
-    batch = batch_for_shader(SHADER, "TRIS", {"pos": pts}, indices=[(0, i, i + 1) for i in range(1, 17)])
-    SHADER.uniform_float("color", color)
-    batch.draw(SHADER)
+@lru_cache(maxsize=512)  # the panel and rows are static; only moving labels and bars rebuild
+def rounded_batch(x, y, w, h, r):
+    r = min(r, w / 2, h / 2)
+    pts = []
+    for cx, cy, a0 in ((x + w - r, y + h - r, 0), (x + r, y + h - r, 90), (x + r, y + r, 180), (x + w - r, y + r, 270)):
+        pts += [(cx + r * math.cos(math.radians(a0 + i * 11.25)), cy + r * math.sin(math.radians(a0 + i * 11.25))) for i in range(9)]
+    n = len(pts)
+    return batch_for_shader(FILL, "TRIS", {"pos": [(x + w / 2, y + h / 2)] + pts}, indices=[(0, i + 1, (i + 1) % n + 1) for i in range(n)])
 
 
-def text(x, y, s, size, color):
-    blf.size(0, size)
-    blf.color(0, *color)
-    blf.position(0, x, y, 0)
-    blf.draw(0, s)
+def text(font, x, y, s, size, color):
+    blf.size(font, size)
+    blf.color(font, *color)
+    blf.position(font, x, y, 0)
+    blf.draw(font, s)
 
 
-def light_line(name: str, f: int) -> tuple[bool, str]:
-    state, next_change = SIGNALS[name]
-    green = bool(state[f])
-    wait = next_change[f]
-    return green, ("green" if green else "red") + (f" · {'red' if green else 'green'} in {wait:.0f} s" if wait >= 0 else "")
+def width(font, s, size) -> float:
+    blf.size(font, size)
+    return blf.dimensions(font, s)[0]
+
+
+def tabular(font, x, y, s, size, color):
+    """Digits on a fixed grid so a ticking clock doesn't wobble."""
+    cell = width(font, "0", size)
+    for ch in s:
+        w = width(font, ch, size)
+        step = cell if ch.isdigit() else w
+        text(font, x + (step - w) / 2, y, ch, size, color)
+        x += step
+
+
+def phase(name: str, f: int) -> tuple[bool, float, float]:
+    """(green?, seconds left in this phase, fraction of the phase left); -1 when the log has no next change."""
+    state, left, total = SIGNALS[name]
+    return bool(state[f]), left[f], (left[f] / total[f] if total[f] > 0 else -1)
 
 
 def draw():
@@ -98,48 +128,66 @@ def draw():
     f = min(max(bpy.context.scene.frame_current - 1, 0), FRAMES - 1)
     gpu.state.blend_set("ALPHA")
 
-    # Floating labels above each signal head.
+    # Pill labels above each signal head: dot, name, seconds left.
     for name, point in HEADS.items():
         pos = view3d_utils.location_3d_to_region_2d(region, bpy.context.region_data, point)
         if pos is None:
             continue
-        green, line = light_line(name, f)
-        label = f"{name}  {line}"
-        blf.size(0, 12 * s)
-        w = blf.dimensions(0, label)[0]
-        rect(pos.x - w / 2 - 18 * s, pos.y - 6 * s, w + 28 * s, 22 * s, PANEL)
-        dot(pos.x - w / 2 - 7 * s, pos.y + 5 * s, 4 * s, GREEN if green else RED)
-        text(pos.x - w / 2, pos.y, label, 12 * s, TEXT)
+        green, left, _ = phase(name, f)
+        secs = f"{left:.0f} s" if left >= 0 else ""
+        name_w = width(MEDIUM, name, 13 * s)
+        w = 40 * s + name_w + width(BODY, secs, 13 * s)
+        x0 = pos.x - w / 2
+        rounded(x0, pos.y - 12 * s, w, 26 * s, 13 * s, SURFACE)
+        rounded(x0 + 10 * s, pos.y - 3.5 * s, 8 * s, 8 * s, 4 * s, GREEN if green else RED)
+        text(MEDIUM, x0 + 24 * s, pos.y - 4 * s, name, 13 * s, TEXT)
+        text(BODY, x0 + 30 * s + name_w, pos.y - 4 * s, secs, 13 * s, MUTED)
 
-    # Data panel, top-left.
-    pad, width, row_h = 16 * s, 340 * s, 70 * s
-    height = 112 * s + row_h * len(ROWS) + 92 * s
-    x, top = 16 * s, region.height - 16 * s
-    rect(x, top - height, width, height, PANEL)
-    tx, y = x + pad, top - pad - 30 * s
-    clock = START + timedelta(seconds=f / FPS * SPEED)
-    text(tx, y, f"{clock:%H:%M:%S}", 30 * s, TEXT)
+    # Panel, top-left.
+    pad, pw, row_h, gap = 16 * s, 352 * s, 92 * s, 6 * s
+    ph = 110 * s + len(ROWS) * (row_h + gap) + 40 * s
+    px, top = 18 * s, region.height - 18 * s
+    rounded(px, top - ph, pw, ph, 18 * s, BG)
+    x, y = px + pad, top - pad - 30 * s
+    tabular(DISPLAY, x, y, f"{START + timedelta(seconds=f / FPS * SPEED):%H:%M:%S}", 34 * s, TEXT)
     playing = bpy.context.screen.is_animation_playing
-    text(tx + 150 * s, y + 8 * s, f"{SPEED:g}x speed" if playing else "paused", 13 * s, MUTED)
-    y -= 24 * s
-    text(tx, y, f"Zurich · {START:%a %d %b %Y} · real ETH signal log", 12 * s, MUTED)
-    y -= 20 * s
-    text(tx, y, f"{ON_ROAD[f]} simulated cars on the roads", 12 * s, MUTED)
-    y -= 34 * s
-    for approach, label, signal, signal_label in ROWS:
-        green, line = light_line(signal, f)
-        dot(tx + 5 * s, y + 6 * s, 5 * s, GREEN if green else RED)
-        text(tx + 18 * s, y, f"{label} · {signal_label}", 14 * s, TEXT)
-        text(tx + 18 * s, y - 20 * s, line, 12 * s, MUTED)
-        n = THROUGH[approach][f]
-        avg = f"avg wait {WAITED[approach][f] / n:.1f} s ({n:.0f} car{'' if n == 1 else 's'})" if n else "no cars through yet"
-        text(tx + 18 * s, y - 38 * s, f"queue {QUEUE[approach][f]} · {avg}", 12 * s, MUTED)
-        y -= row_h
-    text(tx, y, f"ETA model's expected wait at sg1: {DATA['model_wait_sg1']:.1f} s", 12 * s, MUTED)
+    chip = f"Live · {SPEED:g}x" if playing else "Paused"
+    cw = width(DISPLAY, chip, 12 * s) + 20 * s
+    rounded(px + pw - pad - cw, y + 4 * s, cw, 24 * s, 6 * s, SAGE_CHIP if playing else TRACK)
+    text(DISPLAY, px + pw - pad - cw + 10 * s, y + 11 * s, chip, 12 * s, INK if playing else MUTED)
     y -= 26 * s
-    for hint in ("Space play/pause · scroll zoom · middle-drag orbit", "Shift+` fly (WASD, E/Q up/down, click to stop)"):
-        text(tx, y, hint, 11 * s, MUTED)
-        y -= 18 * s
+    text(BODY, x, y, f"Zurich · {START:%a} {START.day} {START:%b %Y}", 13 * s, MUTED)
+    y -= 19 * s
+    text(BODY, x, y, f"Real signal log · {ON_ROAD[f]} simulated cars", 13 * s, MUTED)
+    y -= 22 * s
+
+    for approach, label, signal, signal_label in ROWS:
+        y -= row_h
+        rounded(x - 4 * s, y, pw - 2 * pad + 8 * s, row_h, 14 * s, SURFACE)
+        green, left, frac = phase(signal, f)
+        rx, ry = x + 10 * s, y + row_h - 26 * s
+        rounded(rx, ry + 2 * s, 9 * s, 9 * s, 4.5 * s, GREEN if green else RED)
+        text(MEDIUM, rx + 17 * s, ry, label, 15 * s, TEXT)
+        text(BODY, x + pw - 2 * pad - 6 * s - width(BODY, signal_label, 12 * s), ry + 1 * s, signal_label, 12 * s, MUTED)
+        state = "Green" if green else "Red"
+        text(DISPLAY, rx, ry - 26 * s, f"{state} for {left:.0f} s" if left >= 0 else state, 17 * s, TEXT)
+        bar_w = pw - 2 * pad - 20 * s
+        rounded(rx, ry - 38 * s, bar_w, 4 * s, 2 * s, TRACK)
+        if frac > 0:
+            rounded(rx, ry - 38 * s, max(bar_w * frac, 4 * s), 4 * s, 2 * s, GREEN if green else RED)
+        n = THROUGH[approach][f]
+        avg = f"avg wait {WAITED[approach][f] / n:.1f} s over {n:.0f} car{'' if n == 1 else 's'}" if n else "no cars through yet"
+        text(BODY, rx, ry - 58 * s, f"{QUEUE[approach][f]} waiting · {avg}", 12 * s, MUTED)
+        y -= gap
+
+    y -= 24 * s
+    text(BODY, x, y, f"ETA model expects {DATA['model_wait_sg1']:.1f} s at sg1", 13 * s, MUTED)
+
+    # Controls hint, bottom centre.
+    hint = "Space  pause      Scroll  zoom      Middle-drag  orbit      Shift + `  fly"
+    hw = width(BODY, hint, 12 * s) + 32 * s
+    rounded(region.width / 2 - hw / 2, 16 * s, hw, 30 * s, 15 * s, BG)
+    text(BODY, region.width / 2 - hw / 2 + 16 * s, 26 * s, hint, 12 * s, MUTED)
     gpu.state.blend_set("NONE")
 
 
@@ -169,15 +217,26 @@ def setup_view():
     return None  # run once
 
 
+def pixel_size(value: str):
+    # The integrated GPU can't fill a full-res EEVEE viewport at 30 fps: half-res while playing, sharp when paused.
+    def handler(scene, *_):
+        scene.render.preview_pixel_size = value
+    return handler
+
+
 scene = bpy.context.scene
 scene.frame_start, scene.frame_end = 1, FRAMES
 scene.frame_set(1)
 scene.sync_mode = "FRAME_DROP"  # keep real time on slow GPUs
-scene.eevee.taa_samples = 4
+eevee = scene.eevee  # cheaper viewport lighting: no ray tracing, one shadow ray, half-res shadow maps
+eevee.use_raytracing = eevee.use_fast_gi = eevee.use_shadow_jitter_viewport = False
+eevee.shadow_ray_count, eevee.shadow_step_count, eevee.shadow_resolution_scale = 1, 1, 0.5
 for name in ("Camera", "Camera pivot"):
     if name in bpy.data.objects:
         bpy.data.objects[name].hide_set(True)
 for obj in bpy.context.selected_objects:
     obj.select_set(False)
+bpy.app.handlers.animation_playback_pre.append(pixel_size("2"))
+bpy.app.handlers.animation_playback_post.append(pixel_size("1"))
 bpy.types.SpaceView3D.draw_handler_add(draw, (), "WINDOW", "POST_PIXEL")
 bpy.app.timers.register(setup_view, first_interval=0.5)

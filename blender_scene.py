@@ -226,6 +226,7 @@ def make_car_template(col):
     car.name = "Car template"
     bevel = car.modifiers.new("Bevel", "BEVEL")
     bevel.width, bevel.segments, bevel.limit_method = 0.06, 2, "ANGLE"
+    bpy.ops.object.modifier_apply(modifier=bevel.name)  # bake it once instead of on every car
     car.hide_render = car.hide_viewport = True
     return car
 
@@ -234,7 +235,7 @@ def animate_cars(col, template, cars, to3d):
     rng = random.Random(11)
     for n, track in enumerate(cars):
         keys = track["keys"]
-        car = template.copy()  # shares the mesh, keeps the bevel
+        car = template.copy()  # shares the mesh
         car.name = f"Car {n}"
         col.objects.link(car)
         car.color = (*rng.choice(CAR_COLORS), 0.0)
@@ -243,15 +244,15 @@ def animate_cars(col, template, cars, to3d):
         if len(heading) > 6:  # ease the 90-degree snaps at corners
             heading = np.convolve(np.pad(heading, 3, mode="edge"), np.ones(7) / 7, mode="valid")
         first, last = keys[0][0] + 1, keys[-1][0] + 1
-        car.hide_render = car.hide_viewport = first > 1
-        car.keyframe_insert("hide_render", frame=1)
-        car.keyframe_insert("hide_viewport", frame=1)
+        # Scale to zero while off the map: animated visibility would rebuild the scene graph on every change.
         car.hide_render = car.hide_viewport = False
-        car.keyframe_insert("hide_render", frame=first)
-        car.keyframe_insert("hide_viewport", frame=first)
-        car.hide_render = car.hide_viewport = True
-        car.keyframe_insert("hide_render", frame=last + 1)
-        car.keyframe_insert("hide_viewport", frame=last + 1)
+        car.scale = (1, 1, 1)
+        car.keyframe_insert("scale", frame=first)
+        car.keyframe_insert("scale", frame=last)
+        car.scale = (0, 0, 0)
+        if first > 1:
+            car.keyframe_insert("scale", frame=first - 1)
+        car.keyframe_insert("scale", frame=last + 1)
         previous_stop = None
         for (frame, *_, stopped), (x, y), angle in zip(keys, pts, heading):
             car.location = (x, y, 0.0)
