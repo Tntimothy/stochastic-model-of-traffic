@@ -48,6 +48,13 @@ def simulate(columns: dict, rates: dict, rng: np.random.Generator, warmup: float
             spawn(cars, rates, rng, dt)
             step(cars, columns, t, dt, waits)
             t += dt
+    # One change past the last frame, so the live view can count down to it near the end of the loop.
+    second = int(t) % WINDOW_SECONDS
+    for name in SIGNALS:
+        ahead = columns[name][second:]
+        changed = np.flatnonzero(ahead != ahead[0])
+        if len(changed):
+            signals[name].append([frames + int(round((second + changed[0] - t) / sim_per_frame)), int(ahead[changed[0]])])
     return {"signals": signals, "cars": [{k: track[k] for k in ("approach", "cross", "wait", "keys")} for track in tracks.values()]}
 
 

@@ -52,8 +52,9 @@ def precompute():
             end = changes[i + 1][0] if i + 1 < len(changes) else FRAMES
             state[frame:end] = value
             if i + 1 < len(changes):
-                left[frame:end] = (end - np.arange(frame, end)) / FPS * SPEED
-                total[frame:end] = (end - frame) / FPS * SPEED
+                idx = np.arange(frame, min(end, FRAMES))  # the last change can lie past the clip
+                left[idx] = (end - idx) / FPS * SPEED
+                total[idx] = (end - frame) / FPS * SPEED
         signals[name] = (state, left, total)
     queue = {a: np.zeros(FRAMES, int) for a, *_ in ROWS}
     through, waited = {a: np.zeros(FRAMES) for a, *_ in ROWS}, {a: np.zeros(FRAMES) for a, *_ in ROWS}
