@@ -11,8 +11,8 @@ from pathlib import Path
 
 import numpy as np
 
-from intersection import APPROACHES, BOTTOM, CX, CY, LANE, MAP_W, ROAD, TOP, WINDOW_SECONDS, arrival_rates, load_window, point_at, spawn, step
-from main import OUTPUTS
+from intersection import APPROACHES, BOTTOM, CX, CY, LANE, MAP_W, ROAD, STOP, TOP, WINDOW_SECONDS, arrival_rates, load_window, point_at, spawn, step
+from main import OUTPUTS, expected_mean_signal_wait, extract_pairs
 
 SIGNALS = ("sg1", "sg2", "sg4", "sg5", "sg6")
 MAX_STEP = 0.1  # simulated seconds per physics step
@@ -36,25 +36,27 @@ def simulate(columns: dict, rates: dict, rng: np.random.Generator, warmup: float
             state = int(columns[name][second])
             if not signals[name] or signals[name][-1][1] != state:
                 signals[name].append([frame, state])
-        for queue in cars.values():
+        for approach, queue in cars.items():
             for car in queue:
                 x, y, dx, dy = point_at(car["path"], car["s"])
-                track = tracks.setdefault(id(car), {"car": car, "keys": []})
+                track = tracks.setdefault(id(car), {"car": car, "approach": approach, "keys": [], "cross": None, "wait": None})
                 track["keys"].append([frame, round(x, 3), round(y, 3), dx, dy, int(car["stopped"])])
+                if track["cross"] is None and car["s"] >= STOP[approach]:
+                    track["cross"], track["wait"] = frame, round(car["waited"], 2)
         for _ in range(substeps):
             dt = sim_per_frame / substeps
             spawn(cars, rates, rng, dt)
             step(cars, columns, t, dt, waits)
             t += dt
-    return {"signals": signals, "cars": [{"keys": track["keys"]} for track in tracks.values()]}
+    return {"signals": signals, "cars": [{k: track[k] for k in ("approach", "cross", "wait", "keys")} for track in tracks.values()]}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Export the intersection simulation for Blender")
     parser.add_argument("--date", type=date.fromisoformat, default=date(2019, 1, 8))
     parser.add_argument("--start", default="07:00", help="start of the replayed morning, HH:MM")
-    parser.add_argument("--seconds", type=float, default=40, help="video length")
-    parser.add_argument("--speed", type=float, default=3, help="simulated seconds per video second")
+    parser.add_argument("--seconds", type=float, default=150, help="animation length (loops in the live view)")
+    parser.add_argument("--speed", type=float, default=2, help="simulated seconds per animation second")
     parser.add_argument("--fps", type=int, default=30)
     parser.add_argument("--warmup", type=float, default=120, help="simulated seconds before the video starts")
     parser.add_argument("--seed", type=int, default=7)
@@ -69,6 +71,7 @@ def main() -> None:
     frames = int(args.seconds * args.fps)
     data = simulate(columns, arrival_rates(columns), np.random.default_rng(args.seed), args.warmup, frames, args.speed / args.fps)
     data |= {"fps": args.fps, "frames": frames, "speed": args.speed, "clock_start": (t0 + timedelta(seconds=args.warmup)).isoformat(),
+             "model_wait_sg1": expected_mean_signal_wait(np.asarray(extract_pairs([(t0 + timedelta(seconds=i), int(v)) for i, v in enumerate(columns["sg1"])]))),
              "layout": {"cx": CX, "cy": CY, "lane": LANE, "road": ROAD, "map_w": MAP_W, "top": TOP, "bottom": BOTTOM}}
 
     out = Path(args.out)

@@ -50,14 +50,22 @@ python intersection.py --date 2019-01-08 --start 07:00
 
 A top-down view of the four-leg intersection from Genser et al. (2023), Fig. 3. The vehicle lights (sg1, sg2, sg4, sg5, sg6) replay the dataset second by second. Cars are simulated: they arrive at random at the rate each approach's loop detector counted in the same 3-hour window (the west approach has no detector, so it reuses the east rate), stop on red, queue, and leave together on green, with no queue-clearance delay, as in the model. The side panel compares each approach's average wait with the model's expected sg1 wait for the same morning. Bicycle, pedestrian and tram signals are not drawn.
 
-Render the intersection in 3D with Blender (5.x, plus ffmpeg on PATH for the MP4):
+Explore the intersection live in 3D (Blender 5.x):
+
+```powershell
+python live_3d.py            # add --rebuild after changing the simulation
+```
+
+Opens Blender full-screen on a looping 3D replay: real signal states drive the lamps, simulated cars queue and go. A data panel shows the clock, each light's state and countdown to its next change (from the log), queue lengths, running average waits per approach, and the model's expected sg1 wait; labels float above each signal head. Space play/pause, scroll zoom, middle-drag orbit, Shift+` to fly with WASD.
+
+Or render it as a video (plus ffmpeg on PATH for the MP4):
 
 ```powershell
 python export_3d.py                     # simulate and save frames to outputs/blender/animation.json
 & "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --python blender_scene.py -- --render
 ```
 
-`export_3d.py` runs the same simulation as `intersection.py` (real signal states, detector-rate arrivals) and records every car and signal change per video frame (`--seconds 40 --speed 3 --fps 30` by default). `blender_scene.py` builds the junction (roads, crosswalks, sidewalks, illustrative buildings and trees, signal heads whose lamps follow the data, cars with brake lights while stopped). It saves `outputs/blender/intersection_3d.blend`; `--render` also writes `outputs/blender/intersection_3d.mp4` with a clock overlay. Use `--still 600` to render one test frame. Lane widths and road lengths are scaled for the camera; the buildings are decoration, not the real site.
+`export_3d.py` runs the same simulation as `intersection.py` (real signal states, detector-rate arrivals) and records every car and signal change per video frame (`--seconds 150 --speed 2 --fps 30` by default). `blender_scene.py` builds the junction (roads, crosswalks, sidewalks, illustrative buildings and trees, signal heads whose lamps follow the data, cars with brake lights while stopped). It saves `outputs/blender/intersection_3d.blend`; `--render` also writes `outputs/blender/intersection_3d.mp4` with a clock overlay. Use `--still 600` to render one test frame. Lane widths and road lengths are scaled for the camera; the buildings are decoration, not the real site.
 
 Alternatively, try the optional archive helper:
 
