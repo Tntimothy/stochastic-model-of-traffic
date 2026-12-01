@@ -40,8 +40,7 @@ class IntersectionStepTests(unittest.TestCase):
         corner = path[1]
         first_leg = abs(path[0][0] - corner[0])
         self.assertEqual(point_at(path, first_leg)[:2], corner)
-        x, y, horizontal = point_at(path, first_leg + 10)
-        self.assertEqual((x, y, horizontal), (corner[0], corner[1] - 10, False))
+        self.assertEqual(point_at(path, first_leg + 10), (corner[0], corner[1] - 10, 0.0, -1.0))
 
 
 if __name__ == "__main__":

@@ -68,16 +68,17 @@ def load_window(day: date, start: str) -> dict[str, np.ndarray]:
     return {name: np.nan_to_num(data[:, i]).astype(int) for i, name in enumerate(header[1:])}
 
 
-def point_at(path: list[tuple[float, float]], s: float) -> tuple[float, float, bool]:
-    """Point at distance s along a polyline, and whether that stretch runs horizontally."""
+def point_at(path: list[tuple[float, float]], s: float) -> tuple[float, float, float, float]:
+    """Point at distance s along a polyline, plus the unit direction (dx, dy) of that stretch."""
     for (x0, y0), (x1, y1) in zip(path, path[1:]):
         length = abs(x1 - x0) + abs(y1 - y0)  # segments are axis-aligned
         if s <= length:
             f = s / length
-            return x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, y0 == y1
+            return x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, (x1 - x0) / length, (y1 - y0) / length
         s -= length
     (x0, y0), (x1, y1) = path[-2:]
-    return x1, y1, y0 == y1
+    length = abs(x1 - x0) + abs(y1 - y0)
+    return x1, y1, (x1 - x0) / length, (y1 - y0) / length
 
 
 def path_length(path: list[tuple[float, float]]) -> float:
@@ -105,6 +106,14 @@ def step(cars: dict[str, list[dict]], signals: dict[str, np.ndarray], t: float, 
                 waits[approach].append(car["waited"])
             leader = car
         queue[:] = [car for car in queue if car["s"] < car["length"]]
+
+
+def arrival_rates(columns: dict[str, np.ndarray]) -> dict[str, float]:
+    """Cars per second per approach: rising edges of its loop detector over the window."""
+    rates = {a: np.sum((columns[s["detector"]][1:] == 1) & (columns[s["detector"]][:-1] == 0)) / WINDOW_SECONDS
+             for a, s in APPROACHES.items() if s["detector"]}
+    rates["west"] = rates["east"]  # sg1 has no detector (paper, Table 2)
+    return rates
 
 
 def spawn(cars: dict, rates: dict, rng: np.random.Generator, dt: float) -> None:
@@ -151,8 +160,8 @@ def draw(screen, fonts, cars, signals, t, t0, speed, paused, rates, waits, model
 
     for queue in cars.values():
         for car in queue:
-            x, y, horizontal = point_at(car["path"], car["s"])
-            w, h = (CAR_LEN, CAR_W) if horizontal else (CAR_W, CAR_LEN)
+            x, y, _, dy = point_at(car["path"], car["s"])
+            w, h = (CAR_LEN, CAR_W) if dy == 0 else (CAR_W, CAR_LEN)
             pygame.draw.rect(screen, WAITING if car["stopped"] else TEXT, (x - w / 2, y - h / 2, w, h), border_radius=3)
 
     # Side panel: one row per approach.
@@ -188,9 +197,7 @@ def main() -> None:
     print("Loading signal log...")
     columns = load_window(args.date, args.start)
     t0 = datetime.combine(args.date, datetime.strptime(args.start, "%H:%M").time())
-    rates = {a: (np.sum((columns[s["detector"]][1:] == 1) & (columns[s["detector"]][:-1] == 0)) / WINDOW_SECONDS if s["detector"] else None)
-             for a, s in APPROACHES.items()}
-    rates["west"] = rates["east"]
+    rates = arrival_rates(columns)
     sg1 = [(t0 + timedelta(seconds=i), int(v)) for i, v in enumerate(columns["sg1"])]
     model_wait = expected_mean_signal_wait(np.asarray(extract_pairs(sg1)))
 
