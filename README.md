@@ -42,6 +42,14 @@ python visualize.py
 
 Each lane is one Monte Carlo run: the car drives each segment at its average speed and stops at red lights for exactly the model's waiting time `W = MAX(R_i - U, 0)`. Lights are spread evenly within each segment for display; the model itself only uses their count. Controls: Space pause, Up/Down speed, R new runs, Esc quit. Options: `--runs-per-route 1-5`, `--speed 30`, `--seed 42`. If the raw ETH CSVs are absent, signal cycles are drawn from a Gamma approximation of `outputs/tables/phase_input_statistics.csv`, and the window says so.
 
+Replay the real Zurich intersection (needs the four raw CSVs in `data/raw/`):
+
+```powershell
+python intersection.py --date 2019-01-08 --start 07:00
+```
+
+A top-down view of the four-leg intersection from Genser et al. (2023), Fig. 3. The vehicle lights (sg1, sg2, sg4, sg5, sg6) replay the dataset second by second. Cars are simulated: they arrive at random at the rate each approach's loop detector counted in the same 3-hour window (the west approach has no detector, so it reuses the east rate), stop on red, queue, and leave together on green, with no queue-clearance delay, as in the model. The side panel compares each approach's average wait with the model's expected sg1 wait for the same morning. Bicycle, pedestrian and tram signals are not drawn.
+
 Alternatively, try the optional archive helper:
 
 ```powershell
