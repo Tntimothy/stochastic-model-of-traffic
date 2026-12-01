@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from intersection import APPROACHES, BOTTOM, CX, CY, LANE, LIGHT_NAMES, MAP_W, ROAD, ROAD_NAMES, STOP, TOP, WINDOW_SECONDS, arrival_rates, load_window, point_at, spawn, step
+from intersection import APPROACHES, BOTTOM, CX, CY, GUIDE, GUIDE_QUESTION, GUIDE_TITLE, LANE, LIGHT_NAMES, MAP_W, ROAD, ROAD_NAMES, STOP, TOP, WINDOW_SECONDS, arrival_rates, load_window, point_at, spawn, step
 from main import OUTPUTS, expected_mean_signal_wait, extract_pairs
 
 SIGNALS = ("sg1", "sg2", "sg4", "sg5", "sg6")
@@ -79,7 +79,7 @@ def main() -> None:
     data = simulate(columns, arrival_rates(columns), np.random.default_rng(args.seed), args.warmup, frames, args.speed / args.fps)
     data |= {"fps": args.fps, "frames": frames, "speed": args.speed, "clock_start": (t0 + timedelta(seconds=args.warmup)).isoformat(),
              "model_wait_sg1": expected_mean_signal_wait(np.asarray(extract_pairs([(t0 + timedelta(seconds=i), int(v)) for i, v in enumerate(columns["sg1"])]))),
-             "light_names": LIGHT_NAMES, "road_names": ROAD_NAMES,
+             "light_names": LIGHT_NAMES, "road_names": ROAD_NAMES, "guide": [GUIDE_TITLE, GUIDE_QUESTION, GUIDE],
              "layout": {"cx": CX, "cy": CY, "lane": LANE, "road": ROAD, "map_w": MAP_W, "top": TOP, "bottom": BOTTOM}}
 
     out = Path(args.out)

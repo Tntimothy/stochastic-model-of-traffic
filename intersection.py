@@ -23,6 +23,7 @@ CX, CY = MAP_W // 2, (TOP + BOTTOM) // 2
 LANE, ROAD = 15, 30  # lane-centre offset and road half-width, px (1 px = 1 m)
 CAR_LEN, CAR_W, GAP = 14, 8, 18
 FAINT = "#55555A"
+BG_CARD = "#141417"  # guide card: a step above the background
 
 # Approach -> speed limit, loop detector that counts its arrivals, and (signal, exit) movements (Table 1, Table 2).
 APPROACHES = {
@@ -34,6 +35,13 @@ APPROACHES = {
 # Readable names for the paper's signal numbers (Genser et al. 2023, Fig. 3).
 LIGHT_NAMES = {"sg1": "West (1)", "sg2": "North (2)", "sg4": "East (4)", "sg5": "East turn (5)", "sg6": "South (6)"}
 ROAD_NAMES = {"west": "West (1)", "east": "East (4, 5)", "north": "North (2)", "south": "South (6)"}
+# On-screen guide shared by the 2D and 3D views.
+GUIDE_TITLE, GUIDE_QUESTION = "What you're seeing", "How much time do red lights add to a trip?"
+GUIDE = [
+    ("The lights are real", "Replayed from the Zurich log, 8 Jan 2019, 7 AM."),
+    ("Cars only wait on red", "Green: drive through. Red: wait. So waits vary."),
+    ("Check the average", "West (1)'s average should match the model."),
+]
 ENTRY = {"west": (0, CY + LANE), "east": (MAP_W, CY - LANE), "north": (CX - LANE, TOP), "south": (CX + LANE, BOTTOM)}
 STOP = {"west": CX - ROAD, "east": MAP_W - CX - ROAD, "north": CY - ROAD - TOP, "south": BOTTOM - CY - ROAD}  # entry -> stop line, px
 PATHS = {
@@ -128,6 +136,18 @@ def spawn(cars: dict, rates: dict, rng: np.random.Generator, dt: float) -> None:
             queue.append({"path": path, "length": path_length(path), "s": 0.0, "v": spec["kmh"] / 3.6, "signal": signal, "waited": 0.0, "stopped": False})
 
 
+def wrap(s: str, font, max_w: int) -> list[str]:
+    lines, line = [], ""
+    for word in s.split():
+        trial = f"{line} {word}".strip()
+        if line and font.size(trial)[0] > max_w:
+            lines.append(line)
+            line = word
+        else:
+            line = trial
+    return lines + [line]
+
+
 def draw(screen, fonts, cars, signals, t, t0, speed, paused, rates, waits, model_wait) -> None:
     body, small = fonts["body"], fonts["small"]
 
@@ -181,13 +201,32 @@ def draw(screen, fonts, cars, signals, t, t0, speed, paused, rates, waits, model
         green = signals[spec["moves"][0][0]][second]
         pygame.draw.circle(screen, GREEN if green else RED, (MAP_W + 44, y + 22), 5)
         text(ROAD_NAMES[approach], body, TEXT, (MAP_W + 58, y + 11))
-        source = f"{spec['detector']} detector" if spec["detector"] else "assumed = east, no detector"
+        source = f"{spec['detector']} detector" if spec["detector"] else "no detector, = east"
         text(f"{rates[approach] * 3600:.0f} cars/h ({source}) · {spec['kmh']} km/h", small, MUTED, (MAP_W + 40, y + 40))
         done = waits[approach]
         avg = f"avg wait {np.mean(done):.1f} s over {len(done)} car{'' if len(done) == 1 else 's'}" if done else "no cars through yet"
         text(avg, small, MUTED, (MAP_W + 40, y + 62))
         y += 106
-    text(f"Model's expected wait at West (1): {model_wait:.1f} s", small, MUTED, (MAP_W + 30, y + 4))
+    # Result card: the one comparison that matters.
+    pygame.draw.rect(screen, SURFACE, (MAP_W + 24, y, W - MAP_W - 48, 80), border_radius=14)
+    seen = f"{np.mean(waits['west']):.1f} s" if waits["west"] else "–"
+    for i, (label, value) in enumerate((("Seen at West (1)", seen), ("Model predicts", f"{model_wait:.1f} s"))):
+        text(label, small, MUTED, (MAP_W + 44 + i * 165, y + 14))
+        text(value, fonts["big"], TEXT, (MAP_W + 44 + i * 165, y + 36))
+
+    # Guide card in the empty bottom-left corner of the map.
+    gx, gy, gw = 24, CY + ROAD + 22, CX - ROAD - 66  # stops short of the "West (1)" label
+    lines = [(GUIDE_QUESTION, small, MUTED, 0, 28)]  # (text, font, colour, indent, line height)
+    for n, (step, body_text) in enumerate(GUIDE, start=1):
+        lines.append((f"{n}.  {step}", fonts["medium"], TEXT, 0, 21))
+        lines += [(line, small, MUTED, 20, 17) for line in wrap(body_text, small, gw - 56)]
+        lines[-1] = (*lines[-1][:4], 27)
+    pygame.draw.rect(screen, BG_CARD, (gx, gy, gw, 44 + sum(line[4] for line in lines)), border_radius=18)
+    text(GUIDE_TITLE, fonts["title"], TEXT, (gx + 18, gy + 14))
+    ly = gy + 44
+    for line, font, color, indent, h in lines:
+        text(line, font, color, (gx + 18 + indent, ly))
+        ly += h
 
     text("Space pause · Up/Down speed · Esc quit", small, MUTED, (24, H - 34))
     text("Off-white driving · yellow stopped at red", small, MUTED, (MAP_W - 280, H - 34))

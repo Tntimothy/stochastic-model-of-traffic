@@ -12,7 +12,7 @@ from datetime import timedelta
 import numpy as np
 import pygame
 
-from main import DEPARTURE, ROUTES_FILE, TABLES, calculate_signal_wait, load_phase_data, read_routes, road_time_seconds, sample_phase_pairs
+from main import DEPARTURE, ROOT, ROUTES_FILE, TABLES, calculate_signal_wait, load_phase_data, read_routes, road_time_seconds, sample_phase_pairs
 
 W, H = 1280, 720
 LEFT, RIGHT = 190, 190  # room for lane labels and the ETA column
@@ -112,12 +112,16 @@ def draw(screen, fonts: dict, routes: dict, runs: dict, t: float, speed: float, 
 
 
 def load_fonts() -> dict:
-    # Rubik / M PLUS Rounded 1c when installed, Segoe UI otherwise.
+    # Bundled Rubik / M PLUS Rounded 1c (assets/fonts), the same as the 3D view.
+    fonts = ROOT / "assets" / "fonts"
+    display, body, medium = fonts / "Rubik-Medium.ttf", fonts / "MPLUSRounded1c-Regular.ttf", fonts / "MPLUSRounded1c-Medium.ttf"
     return {
-        "display": pygame.font.SysFont("rubik,segoeuisemibold", 34),
-        "title": pygame.font.SysFont("rubik,segoeuisemibold", 20),
-        "body": pygame.font.SysFont("mplusrounded1c,segoeui", 16),
-        "small": pygame.font.SysFont("mplusrounded1c,segoeui", 13),
+        "display": pygame.font.Font(display, 34),
+        "title": pygame.font.Font(display, 20),
+        "big": pygame.font.Font(display, 24),
+        "body": pygame.font.Font(body, 16),
+        "medium": pygame.font.Font(medium, 14),
+        "small": pygame.font.Font(body, 13),
     }
 
 

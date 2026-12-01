@@ -118,6 +118,44 @@ def tabular(font, x, y, s, size, color):
         x += step
 
 
+@lru_cache(maxsize=64)  # the guide text never changes; don't re-measure it every frame
+def wrap(font, s, size, max_w) -> tuple[str, ...]:
+    lines, line = [], ""
+    for word in s.split():
+        trial = f"{line} {word}".strip()
+        if line and width(font, trial, size) > max_w:
+            lines.append(line)
+            line = word
+        else:
+            line = trial
+    return tuple(lines + [line])
+
+
+def draw_guide(region, s):
+    """'What you're seeing' card, top-right: three numbered points."""
+    title, question, steps = DATA["guide"]
+    pad, gw = 16 * s, 372 * s
+    body_w = gw - 2 * pad - 32 * s
+    wrapped = [wrap(BODY, body, 12 * s, body_w) for _, body in steps]
+    gh = 66 * s + sum(26 * s + 17 * s * len(lines) + 10 * s for lines in wrapped) + 4 * s
+    gx, top = region.width - 18 * s - gw, region.height - 18 * s
+    rounded(gx, top - gh, gw, gh, 18 * s, BG)
+    x, y = gx + pad, top - pad - 18 * s
+    text(DISPLAY, x, y, title, 18 * s, TEXT)
+    y -= 22 * s
+    text(BODY, x, y, question, 13 * s, MUTED)
+    y -= 34 * s
+    for n, ((step, _), lines) in enumerate(zip(steps, wrapped), start=1):
+        rounded(x, y - 6 * s, 22 * s, 22 * s, 11 * s, TRACK)
+        text(MEDIUM, x + 11 * s - width(MEDIUM, str(n), 12 * s) / 2, y, str(n), 12 * s, TEXT)
+        text(MEDIUM, x + 32 * s, y, step, 14 * s, TEXT)
+        y -= 19 * s
+        for line in lines:
+            text(BODY, x + 32 * s, y, line, 12 * s, MUTED)
+            y -= 17 * s
+        y -= 18 * s
+
+
 def phase(name: str, f: int) -> tuple[bool, float, float]:
     """(green?, seconds left in this phase, fraction of the phase left); -1 when the log has no next change."""
     state, left, total = SIGNALS[name]
@@ -147,7 +185,7 @@ def draw():
 
     # Panel, top-left.
     pad, pw, row_h, gap = 16 * s, 352 * s, 92 * s, 6 * s
-    ph = 110 * s + len(ROWS) * (row_h + gap) + 40 * s
+    ph = 110 * s + len(ROWS) * (row_h + gap) + 92 * s
     px, top = 18 * s, region.height - 18 * s
     rounded(px, top - ph, pw, ph, 18 * s, BG)
     x, y = px + pad, top - pad - 30 * s
@@ -181,8 +219,18 @@ def draw():
         text(BODY, rx, ry - 58 * s, f"{QUEUE[approach][f]} waiting · {avg}", 12 * s, MUTED)
         y -= gap
 
-    y -= 24 * s
-    text(BODY, x, y, f"ETA model expects {DATA['model_wait_sg1']:.1f} s at {LIGHT_NAMES['sg1']}", 13 * s, MUTED)
+    # Result card: the one comparison that matters.
+    y -= 6 * s + 74 * s
+    rounded(x - 4 * s, y, pw - 2 * pad + 8 * s, 74 * s, 14 * s, SURFACE)
+    n = THROUGH["west"][f]
+    seen = f"{WAITED['west'][f] / n:.1f} s" if n else "–"
+    half = (pw - 2 * pad) / 2
+    for i, (label, value) in enumerate(((f"Seen at {LIGHT_NAMES['sg1']}", seen), ("Model predicts", f"{DATA['model_wait_sg1']:.1f} s"))):
+        cx = x + 10 * s + i * half
+        text(BODY, cx, y + 50 * s, label, 12 * s, MUTED)
+        text(DISPLAY, cx, y + 18 * s, value, 24 * s, TEXT)
+
+    draw_guide(region, s)
 
     # Controls hint, bottom centre.
     hint = "Space  pause      Scroll  zoom      Middle-drag  orbit      Shift + `  fly"
