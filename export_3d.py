@@ -87,7 +87,7 @@ def main() -> None:
     t0 = datetime.combine(args.date, datetime.strptime(args.start, "%H:%M").time())
     frames = int(args.seconds * args.fps)
     data = simulate(columns, arrival_rates(columns), np.random.default_rng(args.seed), args.warmup, frames, args.speed / args.fps)
-    data |= {"fps": args.fps, "frames": frames, "speed": args.speed, "clock_start": (t0 + timedelta(seconds=args.warmup)).isoformat(),
+    data |= {"fps": args.fps, "frames": frames, "speed": args.speed, "seed": args.seed,"clock_start": (t0 + timedelta(seconds=args.warmup)).isoformat(),
              "model_wait_sg1": expected_mean_signal_wait(np.asarray(extract_pairs([(t0 + timedelta(seconds=i), int(v)) for i, v in enumerate(columns["sg1"])]))),
              "light_names": LIGHT_NAMES, "road_names": ROAD_NAMES, "zurich": zurich_stats(*load_pairs()),
              "layout": {"cx": CX, "cy": CY, "lane": LANE, "road": ROAD, "map_w": MAP_W, "top": TOP, "bottom": BOTTOM}}

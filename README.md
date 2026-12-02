@@ -67,6 +67,7 @@ python intersection.py --date 2019-01-08 --start 07:00   # 2D stoplight lab (nee
 python visualize.py                                       # 2D route race
 python whatif.py                                          # 2D what-if
 python live_3d.py lab | race | whatif                     # 3D (add --rebuild after changing the simulation)
+python intersection_report.py                             # intersection results + 7 verification checks (needs the raw CSVs)
 ```
 
 How each view uses the model: the cars in Route Race and What-If are planned by `trips.py` with `main.py`'s own `road_time_seconds`, `sample_phase_pairs` and `calculate_signal_wait`; lights are spread evenly along each segment, since the model only uses their count. What-If's numbers come straight from `simulate_route` and `summarize_route`. In the Stoplight Lab the lights replay the log second by second; simulated cars arrive at the rate each approach's loop detector counted (the west approach has no detector, so it reuses the east rate), stop on red, queue, and leave together on green with no clearance delay, as in the model. Its model prediction is `expected_mean_signal_wait` for that morning's `sg1` cycles. Bicycle, pedestrian and tram signals are not drawn.

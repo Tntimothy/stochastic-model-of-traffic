@@ -45,6 +45,20 @@ class IntersectionStepTests(unittest.TestCase):
         self.assertEqual(cycle_at(states, 40.0)["wait"], 0.0)  # arrived on green
         self.assertIsNone(cycle_at(states, 2.0))  # cycle starts before the log
 
+    def test_report_checks_hold_on_a_synthetic_morning(self):
+        from intersection_report import simulate
+
+        cycle = np.r_[np.zeros(30, int), np.ones(20, int)]  # 30 s red, 20 s green
+        columns = {s: np.resize(cycle, WINDOW_SECONDS) for s in ("sg1", "sg2", "sg4", "sg5", "sg6")}
+        for d in ("d4", "d5", "d6"):  # one detector pulse every 10 s
+            columns[d] = (np.arange(WINDOW_SECONDS) % 10 == 0).astype(int)
+        run = simulate(columns, seed=1, seconds=600)
+        self.assertGreater(sum(run["generated"].values()), 0)
+        self.assertEqual(run["red_crossings"], 0)
+        self.assertGreaterEqual(run["min_gap"], CAR_LEN)
+        self.assertLess(run["worst_wait_error"], 1e-6)
+        self.assertEqual(simulate(columns, seed=1, seconds=600)["waits"], run["waits"])
+
     def test_point_at_follows_turns(self):
         path = PATHS[("east", "north")]
         corner = path[1]
