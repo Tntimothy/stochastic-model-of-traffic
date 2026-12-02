@@ -1,0 +1,8 @@
+test,result,detail
+Recorded signal states replayed at the correct times,PASS,"54,000 logged signal states re-read from the raw file; 0 differ from the replay at that second."
+Vehicle arrivals generated at the detector rates,PASS,"Generated vs detector rate x time the entry was clear: West 697 vs 705 (blocked 15%), East 709 vs 703 (blocked 15%), North 149 vs 137 (blocked 5%), South 42 vs 49 (blocked 1%); largest gap 1.0 standard deviations. Arrivals while a queue reaches the edge of the modelled road are not generated."
+Vehicles stop during red signals,PASS,0 stop-line crossings happened on red.
+Vehicle spacing behind preceding vehicles,PASS,Smallest centre-to-centre gap 20.00 m; required at least 20 m.
+Correct accumulation of stopped time,PASS,Each vehicle's stopped time equals its stopped steps x 0.1 s (largest difference 6.0e-13 s).
+Reproducibility with the same random seed,PASS,Two runs with the same seed give identical vehicles and stopped times.
+Simulation output matches the Blender export,PASS,60 exported cars and 4500 frames match a fresh run with seed 7.

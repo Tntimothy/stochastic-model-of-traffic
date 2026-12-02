@@ -1,0 +1,20 @@
+# Program Codes: intersection.py (text for the ACM paper)
+
+The researchers also developed intersection.py, a visualization program that replays the ETH Zurich intersection described by Genser et al. (2023). The program reads one three-hour window of the raw dataset and replays the actual signal states of the vehicle signals sg1, sg2, sg4, sg5, and sg6 second by second, using the intersection layout shown in Fig. 3 of Genser et al. (2023). Vehicles are simulated: each approach generates arrivals at random at the rate counted by its loop detector during the same window, and because the west approach has no detector, it reuses the arrival rate of the east approach. A vehicle stops at a red signal or behind the vehicle ahead, waits in the queue, and departs together with the queue when the signal turns green, with no queue-clearance delay, which is the same assumption used in main.py. For every vehicle that reaches signal sg1, the program reads the red and green durations of the cycle in which the vehicle arrived, the second of that cycle at which it arrived, and the resulting waiting time W = max(R - U, 0). A side panel compares the average waiting time observed at sg1 with the expected sg1 waiting time computed by the model for the same morning, and summarizes the signal data used by the model, including the number of recorded cycles, the average red and green durations, and the reason longer cycles are selected more often. The program is run with the command `python intersection.py --date 2019-01-08 --start 07:00`.
+
+The researchers further extended the visualizations with the route simulation of main.py. The two routes in route_segments.csv, Local streets (6 km at 30 km/h with 4 traffic lights) and Highway (8 km at 40 km/h with 1 traffic light), are each driven by one simulated vehicle that departs at 08:00. At every traffic light, the program draws a signal cycle with sample_phase_pairs and computes the waiting time with calculate_signal_wait. For each route, the screen shows the free-flow travel time, the stoplight delay accumulated so far, the total travel time, and the estimated time of arrival, together with the running average and 90th percentile of all completed trips and the 10,000-run results of main.py read from route_summary.csv. All views are available in two and three dimensions from a single launcher, demo.py.
+
+**Table X. intersection.py Functions and their Roles**
+
+| Function | Role |
+|---|---|
+| load_window | Reads one three-hour window of signal states and loop-detector values from the raw CSV files, one value per second, and fills seconds missing from the log with the previous value. |
+| arrival_rates | Converts the pulses of each approach's loop detector into an arrival rate in vehicles per second; the west approach reuses the east rate. |
+| spawn | Adds new vehicles at random according to the arrival rates and assigns each vehicle an allowed movement and its controlling signal. |
+| step | Advances every vehicle by one time step: stops it at a red signal or behind the vehicle ahead, records its waiting time, and records the cycle in which each sg1 vehicle arrived. |
+| cycle_at | Finds the red and green durations of the signal cycle in which a vehicle arrives, its arrival second within that cycle, and the waiting time W = max(R - U, 0) using calculate_signal_wait. |
+| point_at, path_length | Compute the position and direction of a vehicle along its path through the intersection. |
+| draw | Draws the roads, the signal heads with their current states, the vehicles, and the waiting time of each sg1 vehicle. |
+| draw_focus | Shows the current state of sg1, the cycle and waiting time of the last vehicle to reach it, and the average observed waiting time beside the model's expected waiting time. |
+| draw_zurich | Summarizes the signal data used by the model and shows why longer cycles are selected more often. |
+| run, main | Load the data, compute the model's expected sg1 waiting time with expected_mean_signal_wait, and run the replay loop with the pause and speed controls. |

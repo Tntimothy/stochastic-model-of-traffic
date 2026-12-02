@@ -6,10 +6,14 @@ import math
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import numpy as np
+
+try:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+except ImportError:  # Blender's Python has no matplotlib; the 3D views only need the model functions
+    plt = None
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"

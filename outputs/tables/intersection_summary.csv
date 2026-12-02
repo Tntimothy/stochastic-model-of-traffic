@@ -1,0 +1,5 @@
+approach,signal_groups,detector,arrival_rate_per_hour,vehicles_generated,vehicles_crossed,avg_stopped_seconds
+West,SG1,none (East rate),276.0,697,693,15.64
+East,SG4 / SG5,d5,276.0,709,702,17.79
+North,SG2,d4,48.3,149,149,19.72
+South,SG6,d6,16.7,42,42,17.17
