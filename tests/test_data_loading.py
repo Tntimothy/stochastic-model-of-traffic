@@ -4,6 +4,9 @@ import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from unittest import mock
+
+import main
 from main import discover_raw_files, load_raw_phase_pairs
 
 
@@ -49,6 +52,13 @@ class DatasetLoadingTests(unittest.TestCase):
             for name in names:
                 (raw / name).touch()
             self.assertEqual(len(discover_raw_files(raw)), 4)
+
+    def test_falls_back_to_committed_pairs_without_raw_files(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(main, "RAW", Path(folder)):
+            pairs, coverage, source = main.load_phase_data()
+        self.assertEqual(pairs.shape, (12_636, 2))
+        self.assertEqual(sum(row["complete_red_green_pairs"] for row in coverage), len(pairs))
+        self.assertIn("sg1_phase_pairs.csv", source)
 
     def test_rejects_missing_period(self):
         with tempfile.TemporaryDirectory() as folder:

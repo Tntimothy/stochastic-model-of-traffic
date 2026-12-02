@@ -3,5 +3,6 @@ __pycache__/
 .venv/
 outputs/*
 !outputs/.gitkeep
+!outputs/videos/
 data/raw/*.csv
 !data/raw/README.md

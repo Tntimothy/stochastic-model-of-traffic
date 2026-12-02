@@ -18,6 +18,8 @@ OUTPUTS = ROOT / "outputs"
 TABLES = OUTPUTS / "tables"
 FIGURES = OUTPUTS / "figures"
 ROUTES_FILE = DATA / "route_segments.csv"
+PAIRS_FILE = DATA / "sg1_phase_pairs.csv"
+COVERAGE_FILE = DATA / "sg1_coverage.csv"
 SIGNAL = "sg1"
 PEAK_START, PEAK_END = 7, 10
 DEPARTURE = datetime(2000, 1, 1, 8, 0)
@@ -190,8 +192,19 @@ def load_raw_phase_pairs(folder: Path = RAW) -> tuple[np.ndarray, list[dict[str,
     return combined, coverage
 
 
-def load_phase_data() -> tuple[np.ndarray, list[dict[str, str | int]]]:
-    return load_raw_phase_pairs(RAW)
+def load_phase_data() -> tuple[np.ndarray, list[dict[str, str | int]], str]:
+    if any(RAW.glob("intersection_data_set_*.csv")):
+        pairs, coverage = load_raw_phase_pairs(RAW)
+        write_csv(PAIRS_FILE, [{"red_seconds": red, "green_seconds": green} for red, green in pairs])
+        write_csv(COVERAGE_FILE, coverage)
+        return pairs, coverage, "four raw ETH Zurich CSV files"
+    # The raw logs are ~515 MB, too big for GitHub, so the sg1 pairs extracted from them are committed.
+    if not PAIRS_FILE.exists():
+        raise FileNotFoundError(f"Neither the raw ETH CSV files in {RAW} nor {PAIRS_FILE} were found. See README.md.")
+    pairs = np.loadtxt(PAIRS_FILE, delimiter=",", skiprows=1, ndmin=2)
+    with COVERAGE_FILE.open(newline="", encoding="utf-8") as file:
+        coverage = [{k: int(v) if v.isdigit() else v for k, v in row.items()} for row in csv.DictReader(file)]
+    return pairs, coverage, f"{PAIRS_FILE.relative_to(ROOT).as_posix()} (sg1 pairs extracted from the four raw ETH Zurich CSV files)"
 
 
 def road_time_seconds(distance_km: float, speed_kmh: float) -> float:
@@ -395,10 +408,10 @@ def make_figures(results: dict[str, dict], summaries: list[dict], pairs: np.ndar
     save_figure(fig, FIGURES / "phase_durations.png")
 
 
-def write_summary(path: Path, summaries: list[dict], checks: list[dict], coverage: list[dict], pairs: np.ndarray, runs: int) -> None:
+def write_summary(path: Path, summaries: list[dict], checks: list[dict], coverage: list[dict], pairs: np.ndarray, runs: int, source: str) -> None:
     lines = [
         "# Simulation Results Summary", "",
-        "Signal source: four raw ETH Zurich CSV files", f"Signal column: `{SIGNAL}`",
+        f"Signal source: {source}", f"Signal column: `{SIGNAL}`",
         f"Observation window: `{PEAK_START:02d}:00-{PEAK_END:02d}:00`", f"Complete red-green pairs: `{len(pairs):,}`",
         f"Simulation runs per route: `{runs:,}`", f"Departure time: `{DEPARTURE:%H:%M:%S}`", "",
         "## Route results", "",
@@ -426,10 +439,9 @@ def main() -> None:
         parser.error("--runs must be at least 100.")
 
     routes = read_routes(ROUTES_FILE)
-    pairs, coverage = load_phase_data()
-    print(f"Signal timing input: raw_ETH_dataset_all_four_files")
+    pairs, coverage, source = load_phase_data()
+    print(f"Signal timing input: {source}")
     print(f"Signal column: {SIGNAL}; peak window: {PEAK_START:02d}:00-{PEAK_END:02d}:00")
-    print("Raw files used: 4")
     for row in coverage:
         print(f"{row['file']}: {row['first_date']} to {row['last_date']}, {row['days']} days, {row['complete_red_green_pairs']:,} complete red-green pairs")
     print(f"Combined phase pairs: {len(pairs):,}")
@@ -459,7 +471,7 @@ def main() -> None:
             sample_rows.append({"route": name, "run": i, "travel_seconds": round(float(value), 3), "travel_minutes": round(float(value) / 60, 3), "arrival_time": (DEPARTURE + timedelta(seconds=float(value))).strftime("%H:%M:%S")})
     write_csv(TABLES / "sample_simulation_runs.csv", sample_rows)
     make_figures(results, summaries, pairs, red_rows, count_rows)
-    write_summary(OUTPUTS / "results_summary.md", summaries, checks, coverage, pairs, args.runs)
+    write_summary(OUTPUTS / "results_summary.md", summaries, checks, coverage, pairs, args.runs, source)
 
     print(f"Simulation runs per route: {args.runs:,}")
     print("\nRoute summary:")

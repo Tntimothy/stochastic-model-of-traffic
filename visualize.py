@@ -6,33 +6,17 @@ at its average speed and waits max(R - U, 0) seconds at each traffic light.
 from __future__ import annotations
 
 import argparse
-import csv
 from datetime import timedelta
 
 import numpy as np
 import pygame
 
-from main import DEPARTURE, ROOT, ROUTES_FILE, TABLES, calculate_signal_wait, load_phase_data, read_routes, road_time_seconds, sample_phase_pairs
+from main import DEPARTURE, ROOT, ROUTES_FILE, calculate_signal_wait, load_phase_data, read_routes, road_time_seconds, sample_phase_pairs
 
 W, H = 1280, 720
 LEFT, RIGHT = 190, 190  # room for lane labels and the ETA column
 BG, SURFACE, TEXT, MUTED = "#0D0D0F", "#17171A", "#ECEBE8", "#8A8A8A"
 RED, GREEN, WAITING = "#E06A5A", "#8FBF88", "#EEDC9A"
-
-
-def phase_pairs(rng: np.random.Generator) -> tuple[np.ndarray, str]:
-    """Raw ETH cycles when downloaded; otherwise a Gamma fit to the saved phase statistics."""
-    try:
-        return load_phase_data()[0], "ETH Zurich raw signal data (sg1, 07:00-10:00)"
-    except FileNotFoundError:
-        with (TABLES / "phase_input_statistics.csv").open(newline="", encoding="utf-8") as file:
-            stats = {row["phase"]: row for row in csv.DictReader(file)}
-
-        def gamma(phase: str) -> np.ndarray:
-            mean, var = float(stats[phase]["mean_seconds"]), float(stats[phase]["variance_seconds_squared"])
-            return rng.gamma(mean ** 2 / var, var / mean, 5000)
-
-        return np.column_stack([gamma("red"), gamma("green")]), "ETH phase statistics, Gamma approximation (raw CSVs not in data/raw/)"
 
 
 def plan_run(segments: list[dict], rng: np.random.Generator, pairs: np.ndarray) -> dict:
@@ -134,7 +118,7 @@ def main() -> None:
 
     rng = np.random.default_rng(args.seed)
     routes = read_routes(ROUTES_FILE)
-    pairs, source = phase_pairs(rng)
+    pairs, source = load_phase_data()[0], "ETH Zurich signal data (sg1, 07:00-10:00)"
 
     def new_runs() -> dict:
         return {name: [plan_run(segs, rng, pairs) for _ in range(args.runs_per_route)] for name, segs in routes.items()}
