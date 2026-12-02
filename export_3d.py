@@ -1,6 +1,7 @@
 """Export the intersection simulation frame by frame for the Blender scene (blender_scene.py).
 
-Same simulation as intersection.py: real ETH signal states, cars at detector-counted rates.
+Same simulation as intersection.py: real ETH signal states, cars at detector-counted rates. Every car
+also carries the cycle it landed in, and the clip carries the Zurich data facts for the Stoplight Lab cards.
 """
 from __future__ import annotations
 
@@ -11,8 +12,10 @@ from pathlib import Path
 
 import numpy as np
 
-from intersection import APPROACHES, BOTTOM, CX, CY, GUIDE, GUIDE_QUESTION, GUIDE_TITLE, LANE, LIGHT_NAMES, MAP_W, ROAD, ROAD_NAMES, STOP, TOP, WINDOW_SECONDS, arrival_rates, load_window, point_at, spawn, step
+from intersection import (APPROACHES, BOTTOM, CX, CY, LANE, LIGHT_NAMES, MAP_W, ROAD, ROAD_NAMES, STOP, TOP,
+                          WINDOW_SECONDS, arrival_rates, cycle_at, load_window, point_at, spawn, step)
 from main import OUTPUTS, expected_mean_signal_wait, extract_pairs
+from trips import load_pairs, zurich_stats
 
 SIGNALS = ("sg1", "sg2", "sg4", "sg5", "sg6")
 MAX_STEP = 0.1  # simulated seconds per physics step
@@ -29,9 +32,12 @@ def simulate(columns: dict, rates: dict, rng: np.random.Generator, warmup: float
 
     tracks: dict[int, dict] = {}  # id(car) -> {"car": car, "keys": [...]}; holding the car keeps its id unique
     signals = {name: [] for name in SIGNALS}
+    sg1_cycle = []
     substeps = int(np.ceil(sim_per_frame / MAX_STEP))
     for frame in range(frames):
         second = int(t) % WINDOW_SECONDS
+        now = cycle_at(columns["sg1"], t % WINDOW_SECONDS)
+        sg1_cycle.append([now["red"], now["green"], round(now["offset"], 2)] if now else None)
         for name in SIGNALS:
             state = int(columns[name][second])
             if not signals[name] or signals[name][-1][1] != state:
@@ -39,7 +45,7 @@ def simulate(columns: dict, rates: dict, rng: np.random.Generator, warmup: float
         for approach, queue in cars.items():
             for car in queue:
                 x, y, dx, dy = point_at(car["path"], car["s"])
-                track = tracks.setdefault(id(car), {"car": car, "approach": approach, "keys": [], "cross": None, "wait": None})
+                track = tracks.setdefault(id(car), {"car": car, "approach": approach, "keys": [], "cross": None, "wait": None, "arrive": None, "cycle": None})
                 track["keys"].append([frame, round(x, 3), round(y, 3), dx, dy, int(car["stopped"])])
                 if track["cross"] is None and car["s"] >= STOP[approach]:
                     track["cross"], track["wait"] = frame, round(car["waited"], 2)
@@ -48,6 +54,9 @@ def simulate(columns: dict, rates: dict, rng: np.random.Generator, warmup: float
             spawn(cars, rates, rng, dt)
             step(cars, columns, t, dt, waits)
             t += dt
+        for track in tracks.values():  # cars that reached their light this frame: the cycle they landed in
+            if track["arrive"] is None and track["car"]["cycle"]:
+                track["arrive"], track["cycle"] = frame + 1, track["car"]["cycle"]
     # One change past the last frame, so the live view can count down to it near the end of the loop.
     second = int(t) % WINDOW_SECONDS
     for name in SIGNALS:
@@ -55,7 +64,8 @@ def simulate(columns: dict, rates: dict, rng: np.random.Generator, warmup: float
         changed = np.flatnonzero(ahead != ahead[0])
         if len(changed):
             signals[name].append([frames + int(round((second + changed[0] - t) / sim_per_frame)), int(ahead[changed[0]])])
-    return {"signals": signals, "cars": [{k: track[k] for k in ("approach", "cross", "wait", "keys")} for track in tracks.values()]}
+    return {"signals": signals, "sg1_cycle": sg1_cycle,
+            "cars": [{k: track[k] for k in ("approach", "cross", "wait", "arrive", "cycle", "keys")} for track in tracks.values()]}
 
 
 def main() -> None:
@@ -79,7 +89,7 @@ def main() -> None:
     data = simulate(columns, arrival_rates(columns), np.random.default_rng(args.seed), args.warmup, frames, args.speed / args.fps)
     data |= {"fps": args.fps, "frames": frames, "speed": args.speed, "clock_start": (t0 + timedelta(seconds=args.warmup)).isoformat(),
              "model_wait_sg1": expected_mean_signal_wait(np.asarray(extract_pairs([(t0 + timedelta(seconds=i), int(v)) for i, v in enumerate(columns["sg1"])]))),
-             "light_names": LIGHT_NAMES, "road_names": ROAD_NAMES, "guide": [GUIDE_TITLE, GUIDE_QUESTION, GUIDE],
+             "light_names": LIGHT_NAMES, "road_names": ROAD_NAMES, "zurich": zurich_stats(*load_pairs()),
              "layout": {"cx": CX, "cy": CY, "lane": LANE, "road": ROAD, "map_w": MAP_W, "top": TOP, "bottom": BOTTOM}}
 
     out = Path(args.out)

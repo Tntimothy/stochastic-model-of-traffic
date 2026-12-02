@@ -1,9 +1,10 @@
-"""Top-down replay of the real ETH Zurich intersection with simulated cars.
+"""STOPLIGHT LAB: top-down replay of the real ETH Zurich intersection with simulated cars.
 
 Traffic lights replay the dataset second by second. Layout and signal mapping follow
 Genser et al. (2023), Fig. 3 and Table 1. Cars arrive at random at the rate the approach's
 loop detector counted in the same window, stop on red, queue, and all leave together on
-green: like main.py, there is no queue-clearance delay.
+green: like main.py, there is no queue-clearance delay. Every car at West (1), signal sg1, shows the cycle
+it landed in, the second it arrived and its wait W = max(R - U, 0), next to the Zurich data behind the model.
 """
 from __future__ import annotations
 
@@ -14,16 +15,17 @@ from datetime import date, datetime, timedelta
 import numpy as np
 import pygame
 
-from main import RAW, discover_raw_files, expected_mean_signal_wait, extract_pairs, period_from_name
-from visualize import BG, GREEN, MUTED, RED, SURFACE, TEXT, WAITING, H, W, load_fonts
+from main import RAW, calculate_signal_wait, discover_raw_files, expected_mean_signal_wait, extract_pairs, period_from_name
+from trips import load_pairs, zurich_stats
+from ui2d import (BG, FAINT, GREEN, MUTED, RED, SURFACE, TEXT, WAITING, H, W, card, cycle_bar, cycle_callout, dot, hint, load_fonts,
+                  open_window, text, toggle_fullscreen)
 
 WINDOW_SECONDS = 3 * 3600
-MAP_W, TOP, BOTTOM = 900, 90, H - 50
+MAP_W, TOP, BOTTOM = 960, 96, H - 60
 CX, CY = MAP_W // 2, (TOP + BOTTOM) // 2
 LANE, ROAD = 15, 30  # lane-centre offset and road half-width, px (1 px = 1 m)
 CAR_LEN, CAR_W, GAP = 14, 8, 18
-FAINT = "#55555A"
-BG_CARD = "#141417"  # guide card: a step above the background
+KEYS = "Click a car: red or green? · Space pause · Up/Down speed · F11 full screen · Esc back · number under a West car: its wait"
 
 # Approach -> speed limit, loop detector that counts its arrivals, and (signal, exit) movements (Table 1, Table 2).
 APPROACHES = {
@@ -35,13 +37,6 @@ APPROACHES = {
 # Readable names for the paper's signal numbers (Genser et al. 2023, Fig. 3).
 LIGHT_NAMES = {"sg1": "West (1)", "sg2": "North (2)", "sg4": "East (4)", "sg5": "East turn (5)", "sg6": "South (6)"}
 ROAD_NAMES = {"west": "West (1)", "east": "East (4, 5)", "north": "North (2)", "south": "South (6)"}
-# On-screen guide shared by the 2D and 3D views.
-GUIDE_TITLE, GUIDE_QUESTION = "What you're seeing", "How much time do red lights add to a trip?"
-GUIDE = [
-    ("The lights are real", "Replayed from the Zurich log, 8 Jan 2019, 7 AM."),
-    ("Cars only wait on red", "Green: drive through. Red: wait. So waits vary."),
-    ("Check the average", "West (1)'s average should match the model."),
-]
 ENTRY = {"west": (0, CY + LANE), "east": (MAP_W, CY - LANE), "north": (CX - LANE, TOP), "south": (CX + LANE, BOTTOM)}
 STOP = {"west": CX - ROAD, "east": MAP_W - CX - ROAD, "north": CY - ROAD - TOP, "south": BOTTOM - CY - ROAD}  # entry -> stop line, px
 PATHS = {
@@ -96,8 +91,21 @@ def path_length(path: list[tuple[float, float]]) -> float:
     return sum(abs(x1 - x0) + abs(y1 - y0) for (x0, y0), (x1, y1) in zip(path, path[1:]))
 
 
-def step(cars: dict[str, list[dict]], signals: dict[str, np.ndarray], t: float, dt: float, waits: dict[str, list[float]]) -> None:
-    """Advance every car dt seconds: stop at a red stop line or behind the car ahead, otherwise drive at the limit."""
+def cycle_at(states: np.ndarray, t: float) -> dict | None:
+    """The red-then-green cycle a car reaching the light at second t lands in, read off the log: red R, green G,
+    arrival second U into the cycle, and the model's wait W = max(R - U, 0). None at the window's edges."""
+    starts = np.flatnonzero(np.diff(states)) + 1  # seconds where the light changes
+    i = int(np.searchsorted(starts, int(t), side="right"))
+    k = i - 1 if states[int(t)] == 0 else i - 2  # the change that started this cycle's red
+    if k < 0 or k + 2 >= len(starts):
+        return None
+    red, green, offset = float(starts[k + 1] - starts[k]), float(starts[k + 2] - starts[k + 1]), t - float(starts[k])
+    return {"red": red, "green": green, "offset": offset, "wait": float(calculate_signal_wait(red, offset))}
+
+
+def step(cars: dict[str, list[dict]], signals: dict[str, np.ndarray], t: float, dt: float, waits: dict[str, list[float]], arrivals: list | None = None) -> None:
+    """Advance every car dt seconds: stop at a red stop line or behind the car ahead, otherwise drive at the limit.
+    A car that stops or reaches the line gets the cycle it landed in; West (1) cars are added to `arrivals`."""
     second = int(t) % WINDOW_SECONDS
     for approach, queue in cars.items():
         leader = None
@@ -113,6 +121,10 @@ def step(cars: dict[str, list[dict]], signals: dict[str, np.ndarray], t: float, 
             if car["stopped"]:
                 car["waited"] += dt
             car["s"] += moved
+            if car["cycle"] is None and before_line and (car["stopped"] or car["s"] >= STOP[approach]):
+                car["cycle"] = cycle_at(signals[car["signal"]], t % WINDOW_SECONDS) or {}
+                if approach == "west" and car["cycle"] and arrivals is not None:
+                    arrivals.append(car)
             if before_line and car["s"] >= STOP[approach]:
                 waits[approach].append(car["waited"])
             leader = car
@@ -133,32 +145,68 @@ def spawn(cars: dict, rates: dict, rng: np.random.Generator, dt: float) -> None:
         if rng.random() < rates[approach] * dt and (not queue or queue[-1]["s"] > CAR_LEN + GAP):
             signal, exit_ = spec["moves"][rng.integers(len(spec["moves"]))]
             path = PATHS[(approach, exit_)]
-            queue.append({"path": path, "length": path_length(path), "s": 0.0, "v": spec["kmh"] / 3.6, "signal": signal, "waited": 0.0, "stopped": False})
+            queue.append({"path": path, "length": path_length(path), "s": 0.0, "v": spec["kmh"] / 3.6, "signal": signal, "waited": 0.0, "stopped": False, "cycle": None})
 
 
-def wrap(s: str, font, max_w: int) -> list[str]:
-    lines, line = [], ""
-    for word in s.split():
-        trial = f"{line} {word}".strip()
-        if line and font.size(trial)[0] > max_w:
-            lines.append(line)
-            line = word
+PANEL_X = MAP_W + 30
+
+
+def predict_cycle(car: dict, approach: str, signals: dict, t: float) -> dict | None:
+    """Before a car reaches its light: the cycle it will land in, if nothing ahead slows it down."""
+    eta = t + max(STOP[approach] - CAR_LEN / 2 - 2 - car["s"], 0) / car["v"]
+    return cycle_at(signals[car["signal"]], eta % WINDOW_SECONDS)
+
+
+def draw_focus(screen, fonts, signals, t, second, waits, model_wait, last, picked, x, y, w) -> None:
+    """West (1) now, the cycle the last car (or the clicked car) landed in, and the check against the model."""
+    card(screen, (x, y, w, 370))
+    green = bool(signals["sg1"][second])
+    now = cycle_at(signals["sg1"], t % WINDOW_SECONDS)
+    left = f" · {now['red'] + (now['green'] if green else 0) - now['offset']:.0f} s left" if now else ""
+    dot(screen, GREEN if green else RED, (x + 28, y + 30), 8)
+    text(screen, f"West (1)   {'Green' if green else 'Red'}{left}", fonts["medium"], TEXT, (x + 44, y + 16))
+    if picked:
+        approach, car = picked
+        future = not car["cycle"]
+        cycle = predict_cycle(car, approach, signals, t) if future else car["cycle"]
+        text(screen, f"Clicked car, at {ROAD_NAMES[approach]}{' · prediction' if future else ''}", fonts["small"], MUTED, (x + 20, y + 52))
+        if cycle:
+            cycle_callout(screen, fonts, cycle, x + 20, y + 80, w - 40, future)
         else:
-            line = trial
-    return lines + [line]
+            text(screen, "Its cycle runs past the end of the log.", fonts["small"], MUTED, (x + 20, y + 90))
+    elif last:
+        text(screen, "Last car to reach West (1) · click any car to check it", fonts["small"], MUTED, (x + 20, y + 52))
+        cycle_callout(screen, fonts, last["cycle"], x + 20, y + 80, w - 40)
+    else:
+        text(screen, "Waiting for the first car... or click any car", fonts["small"], MUTED, (x + 20, y + 52))
+    seen = f"{np.mean(waits['west']):.1f} s" if waits["west"] else "–"
+    for i, (label, value) in enumerate(((f"Avg wait seen ({len(waits['west'])} cars)", seen), ("Model predicts", f"{model_wait:.1f} s"))):
+        text(screen, label, fonts["small"], MUTED, (x + 20 + i * w / 2, y + 256))
+        text(screen, value, fonts["display"], TEXT, (x + 20 + i * w / 2, y + 286))
 
 
-def draw(screen, fonts, cars, signals, t, t0, speed, paused, rates, waits, model_wait) -> None:
-    body, small = fonts["body"], fonts["small"]
+def draw_zurich(screen, fonts, stats: dict, x, y, w) -> None:
+    """The Zurich data behind every cycle, and why long cycles get picked more."""
+    card(screen, (x, y, w, 236))
+    text(screen, f"Zurich data: {stats['count']:,} real cycles", fonts["medium"], TEXT, (x + 20, y + 16))
+    text(screen, f"Red {stats['mean_red']:.1f} s · green {stats['mean_green']:.1f} s · {stats['red_share']:.0%} red", fonts["small"], MUTED, (x + 20, y + 50))
+    text(screen, f"Expected wait per light: about {stats['expected_wait']:.0f} s", fonts["small"], MUTED, (x + 20, y + 76))
+    text(screen, "Long cycles get picked more", fonts["medium"], TEXT, (x + 20, y + 118))
+    (sr, sg), (lr, lg) = stats["short"], stats["long"]
+    total, bw = sr + sg + lr + lg, w - 40
+    k = bw / total
+    cycle_bar(screen, (x + 20, y + 156, (sr + sg) * k - 3, 12), sr, sg)
+    cycle_bar(screen, (x + 20 + (sr + sg) * k + 3, y + 156, (lr + lg) * k - 3, 12), lr, lg)
+    text(screen, f"{sr + sg:.0f} s cycle · {(sr + sg) / total:.0%}", fonts["small"], MUTED, (x + 20, y + 178))
+    text(screen, f"{lr + lg:.0f} s cycle · {(lr + lg) / total:.0%}", fonts["small"], MUTED, (x + w - 20, y + 178), "topright")
+    text(screen, "chance = cycle length / total length", fonts["small"], MUTED, (x + 20, y + 204))
 
-    def text(s, font, color, pos):
-        screen.blit(font.render(s, True, color), pos)
 
+def draw(screen, fonts, cars, signals, t, t0, speed, paused, waits, model_wait, arrivals, stats, picked=None) -> None:
     second = int(t) % WINDOW_SECONDS
     screen.fill(BG)
-    text(f"{t0 + timedelta(seconds=t):%H:%M:%S}", fonts["display"], TEXT, (24, 18))
-    text(f"Zurich intersection replay · {t0:%a %d %b %Y} · {'paused' if paused else f'{speed:g}x speed'}", body, MUTED, (190, 30))
-    text("Lights: real ETH signal log, second by second · Cars: simulated at detector-counted rates", small, MUTED, (24, 64))
+    c = text(screen, f"{t0 + timedelta(seconds=t):%H:%M:%S}", fonts["display"], TEXT, (40, 20))
+    text(screen, f"Stoplight lab · Zurich, {t0:%a %d %b %Y} · real signal log · {'paused' if paused else f'{speed:g}x'}", fonts["body"], MUTED, (c.right + 24, 34))
 
     # Roads, centre lines, stop lines.
     pygame.draw.rect(screen, SURFACE, (0, CY - ROAD, MAP_W, 2 * ROAD))
@@ -174,66 +222,92 @@ def draw(screen, fonts, cars, signals, t, t0, speed, paused, rates, waits, model
     pygame.draw.line(screen, FAINT, (CX - ROAD, CY - ROAD), (CX, CY - ROAD), 3)
     pygame.draw.line(screen, FAINT, (CX, CY + ROAD), (CX + ROAD, CY + ROAD), 3)
 
-    # Signal heads beside each stop line.
-    heads = {"sg1": (CX - ROAD - 10, CY + ROAD + 10), "sg4": (CX + ROAD + 10, CY - ROAD - 10), "sg5": (CX + ROAD + 38, CY - ROAD - 10),
-             "sg2": (CX - ROAD - 10, CY - ROAD - 10), "sg6": (CX + ROAD + 10, CY + ROAD + 10)}
+    # Signal heads beside each stop line; West (1) is the one in focus.
+    heads = {"sg1": (CX - ROAD - 12, CY + ROAD + 12), "sg4": (CX + ROAD + 12, CY - ROAD - 12), "sg5": (CX + ROAD + 40, CY - ROAD - 12),
+             "sg2": (CX - ROAD - 12, CY - ROAD - 12), "sg6": (CX + ROAD + 12, CY + ROAD + 12)}
     for name, (px, py) in heads.items():
-        pygame.draw.circle(screen, GREEN if signals[name][second] else RED, (px, py), 6)
+        if name == "sg1":
+            pygame.draw.circle(screen, TEXT, (px, py), 12, 2)
+        dot(screen, GREEN if signals[name][second] else RED, (px, py), 8)
         label = LIGHT_NAMES[name]
-        lw = small.size(label)[0]
-        if name == "sg5":  # shares a corner with sg4: put its label beside the dot
-            text(label, small, MUTED, (px + 10, py - 8))
+        if name == "sg1":  # left of its dot: the West cars' wait tags run under the road
+            text(screen, label, fonts["small"], TEXT, (px - 20, py), "midright")
+        elif name == "sg5":  # shares a corner with sg4: put its label beside the dot
+            text(screen, label, fonts["small"], MUTED, (px + 14, py), "midleft")
+        elif name == "sg4":
+            text(screen, label, fonts["small"], MUTED, (px - 12, py - 14), "bottomleft")
         else:
-            text(label, small, MUTED, (px - lw / 2 - (lw / 2 - 8 if name == "sg4" else 0), py + (8 if py > CY else -24)))
+            below = py > CY
+            text(screen, label, fonts["small"], MUTED, (px, py + (16 if below else -16)), "midtop" if below else "midbottom")
 
-    for queue in cars.values():
-        for car in queue:
+    # Cars. West (1) cars carry their wait in two staggered rows under the road, so queued tags don't overlap.
+    last = arrivals[-1] if arrivals else None
+    for approach, queue in cars.items():
+        for i, car in enumerate(queue):
             x, y, _, dy = point_at(car["path"], car["s"])
             w, h = (CAR_LEN, CAR_W) if dy == 0 else (CAR_W, CAR_LEN)
             pygame.draw.rect(screen, WAITING if car["stopped"] else TEXT, (x - w / 2, y - h / 2, w, h), border_radius=3)
+            if car is (picked[1] if picked else last):
+                pygame.draw.rect(screen, TEXT, (x - w / 2 - 5, y - h / 2 - 5, w + 10, h + 10), 3 if picked else 2, border_radius=6)
+            if approach == "west" and car["cycle"] and car["s"] < STOP["west"]:
+                wait = car["cycle"]["wait"]
+                text(screen, f"{wait:.0f}s", fonts["small"], WAITING if round(wait) > 0 else GREEN, (x, CY + ROAD + 28 + (i % 2) * 22), "midtop")
 
-    # Side panel: one row per approach.
-    y = 104
-    text("Approaches", fonts["title"], TEXT, (MAP_W + 30, y))
-    y += 40
-    for approach, spec in APPROACHES.items():
-        pygame.draw.rect(screen, SURFACE, (MAP_W + 24, y, W - MAP_W - 48, 96), border_radius=14)
-        green = signals[spec["moves"][0][0]][second]
-        pygame.draw.circle(screen, GREEN if green else RED, (MAP_W + 44, y + 22), 5)
-        text(ROAD_NAMES[approach], body, TEXT, (MAP_W + 58, y + 11))
-        source = f"{spec['detector']} detector" if spec["detector"] else "no detector, = east"
-        text(f"{rates[approach] * 3600:.0f} cars/h ({source}) · {spec['kmh']} km/h", small, MUTED, (MAP_W + 40, y + 40))
-        done = waits[approach]
-        avg = f"avg wait {np.mean(done):.1f} s over {len(done)} car{'' if len(done) == 1 else 's'}" if done else "no cars through yet"
-        text(avg, small, MUTED, (MAP_W + 40, y + 62))
-        y += 106
-    # Result card: the one comparison that matters.
-    pygame.draw.rect(screen, SURFACE, (MAP_W + 24, y, W - MAP_W - 48, 80), border_radius=14)
-    seen = f"{np.mean(waits['west']):.1f} s" if waits["west"] else "–"
-    for i, (label, value) in enumerate((("Seen at West (1)", seen), ("Model predicts", f"{model_wait:.1f} s"))):
-        text(label, small, MUTED, (MAP_W + 44 + i * 165, y + 14))
-        text(value, fonts["big"], TEXT, (MAP_W + 44 + i * 165, y + 36))
+    pw = W - 40 - PANEL_X
+    draw_focus(screen, fonts, signals, t, second, waits, model_wait, last, picked, PANEL_X, 110, pw)
+    draw_zurich(screen, fonts, stats, PANEL_X, 500, pw)
+    hint(screen, fonts, KEYS)
 
-    # Guide card in the empty bottom-left corner of the map.
-    gx, gy, gw = 24, CY + ROAD + 22, CX - ROAD - 66  # stops short of the "West (1)" label
-    lines = [(GUIDE_QUESTION, small, MUTED, 0, 28)]  # (text, font, colour, indent, line height)
-    for n, (step, body_text) in enumerate(GUIDE, start=1):
-        lines.append((f"{n}.  {step}", fonts["medium"], TEXT, 0, 21))
-        lines += [(line, small, MUTED, 20, 17) for line in wrap(body_text, small, gw - 56)]
-        lines[-1] = (*lines[-1][:4], 27)
-    pygame.draw.rect(screen, BG_CARD, (gx, gy, gw, 44 + sum(line[4] for line in lines)), border_radius=18)
-    text(GUIDE_TITLE, fonts["title"], TEXT, (gx + 18, gy + 14))
-    ly = gy + 44
-    for line, font, color, indent, h in lines:
-        text(line, font, color, (gx + 18 + indent, ly))
-        ly += h
 
-    text("Space pause · Up/Down speed · Esc quit", small, MUTED, (24, H - 34))
-    text("Off-white driving · yellow stopped at red", small, MUTED, (MAP_W - 280, H - 34))
+def pick(cars: dict, pos) -> tuple[str, dict] | None:
+    """The car under a click (within 20 px), as (approach, car)."""
+    hits = [(abs(point_at(car["path"], car["s"])[0] - pos[0]) + abs(point_at(car["path"], car["s"])[1] - pos[1]), approach, car)
+            for approach, queue in cars.items() for car in queue]
+    best = min(hits, default=None, key=lambda hit: hit[0])
+    return (best[1], best[2]) if best and best[0] < 20 else None
+
+
+def run(screen, fonts, columns: dict, t0: datetime, stats: dict, speed: float = 4, seed: int | None = None) -> None:
+    """Stoplight Lab until Esc. Closing the window quits."""
+    rates = arrival_rates(columns)
+    sg1 = [(t0 + timedelta(seconds=i), int(v)) for i, v in enumerate(columns["sg1"])]
+    model_wait = expected_mean_signal_wait(np.asarray(extract_pairs(sg1)))
+    rng, tick = np.random.default_rng(seed), pygame.time.Clock()
+    cars, waits, arrivals = {a: [] for a in APPROACHES}, {a: [] for a in APPROACHES}, []
+    t, paused, picked = 0.0, False, None
+    while True:
+        frame_seconds = tick.tick(60) / 1000
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                raise SystemExit
+            if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                picked = pick(cars, event.pos)
+            if toggle_fullscreen(event) or event.type != pygame.KEYDOWN:
+                continue
+            if event.key == pygame.K_ESCAPE:
+                return
+            if event.key == pygame.K_SPACE:
+                paused = not paused
+            elif event.key == pygame.K_UP:
+                speed = min(speed * 2, 64)
+            elif event.key == pygame.K_DOWN:
+                speed = max(speed / 2, 0.5)
+        if not paused:
+            # Small sub-steps keep stopping exact at high speed.
+            for _ in range(int(np.ceil(speed))):
+                dt = frame_seconds * speed / np.ceil(speed)
+                spawn(cars, rates, rng, dt)
+                step(cars, columns, t, dt, waits, arrivals)
+                t = (t + dt) % WINDOW_SECONDS
+            del arrivals[:-1]
+        if picked and picked[1] not in cars[picked[0]]:  # it drove off the map
+            picked = None
+        draw(screen, fonts, cars, columns, t, t0, speed, paused, waits, model_wait, arrivals, stats, picked)
+        pygame.display.flip()
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Replay the ETH Zurich intersection with simulated cars")
+    parser = argparse.ArgumentParser(description="Stoplight lab: replay the ETH Zurich intersection with simulated cars")
     parser.add_argument("--date", type=date.fromisoformat, default=date(2019, 1, 8), help="2019-01-01 to 2019-02-28")
     parser.add_argument("--start", default="07:00", help="window start, HH:MM (3-hour window)")
     parser.add_argument("--speed", type=float, default=4, help="simulated seconds per real second")
@@ -243,40 +317,12 @@ def main() -> None:
     print("Loading signal log...")
     columns = load_window(args.date, args.start)
     t0 = datetime.combine(args.date, datetime.strptime(args.start, "%H:%M").time())
-    rates = arrival_rates(columns)
-    sg1 = [(t0 + timedelta(seconds=i), int(v)) for i, v in enumerate(columns["sg1"])]
-    model_wait = expected_mean_signal_wait(np.asarray(extract_pairs(sg1)))
-
-    rng = np.random.default_rng(args.seed)
-    pygame.init()
-    screen = pygame.display.set_mode((W, H))
-    pygame.display.set_caption("ETH Zurich intersection replay")
-    fonts, clock = load_fonts(), pygame.time.Clock()
-    cars = {a: [] for a in APPROACHES}
-    waits = {a: [] for a in APPROACHES}
-    t, speed, paused = 0.0, args.speed, False
-    while True:
-        frame_seconds = clock.tick(60) / 1000
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT or (event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE):
-                pygame.quit()
-                return
-            if event.type == pygame.KEYDOWN:
-                if event.key == pygame.K_SPACE:
-                    paused = not paused
-                elif event.key == pygame.K_UP:
-                    speed = min(speed * 2, 64)
-                elif event.key == pygame.K_DOWN:
-                    speed = max(speed / 2, 0.5)
-        if not paused:
-            # Small sub-steps keep stopping exact at high speed.
-            for _ in range(int(np.ceil(speed))):
-                dt = frame_seconds * speed / np.ceil(speed)
-                spawn(cars, rates, rng, dt)
-                step(cars, columns, t, dt, waits)
-                t = (t + dt) % WINDOW_SECONDS
-        draw(screen, fonts, cars, columns, t, t0, speed, paused, rates, waits, model_wait)
-        pygame.display.flip()
+    screen = open_window("Stoplight lab")
+    try:
+        run(screen, load_fonts(), columns, t0, zurich_stats(*load_pairs()), args.speed, args.seed)
+    except SystemExit:
+        pass
+    pygame.quit()
 
 
 if __name__ == "__main__":

@@ -18,7 +18,7 @@ data/raw/
 
 The January second-half file may also be named `intersection_data_set_jan_16_30.csv`. Both names are accepted. Keep the original CSV files outside GitHub or the project ZIP if their combined size is large. The raw files are not redistributed with this project.
 
-**You don't need the raw files to run `main.py`.** They total about 515 MB, too big for GitHub. Each time `main.py` runs on the raw files it saves the extracted `sg1` red-green pairs to `data/sg1_phase_pairs.csv` and the per-file coverage to `data/sg1_coverage.csv`, and both are committed. Without the raw files, `main.py` loads those instead and produces identical tables and figures; the console and `results_summary.md` say which input was used. The raw files are only needed to re-extract the pairs, for the intersection replay (`intersection.py`) and for the 3D views.
+**You don't need the raw files to run `main.py`.** They total about 515 MB, too big for GitHub. Each time `main.py` runs on the raw files it saves the extracted `sg1` red-green pairs to `data/sg1_phase_pairs.csv` and the per-file coverage to `data/sg1_coverage.csv`, and both are committed. Without the raw files, `main.py` loads those instead and produces identical tables and figures; the console and `results_summary.md` say which input was used. The raw files are only needed to re-extract the pairs and for the Stoplight Lab (`intersection.py`, and once to export its 3D version).
 
 ## 2. Run the project
 
@@ -34,38 +34,51 @@ Run the simulation:
 python main.py
 ```
 
-Watch the model run live (pygame window):
+### Presentation demo: one menu for every view
+
+Step by step:
+
+1. Install once: `python -m pip install -r requirements.txt`. For 3D, also install [Blender 5.x](https://www.blender.org/download/).
+2. Open PowerShell in this folder and run:
+
+   ```powershell
+   python demo.py
+   ```
+
+3. Press **F11** for full screen.
+4. Press **D** (or click the chips) to switch between **2D** and **3D**.
+5. Press **1**, **2** or **3** (or click a card) to open Stoplight lab, Route race or What-if. 3D opens Blender in its own window, which takes about 10 to 20 seconds.
+6. **Esc** goes back to the menu. Esc on the menu quits.
+
+Stoplight lab needs the four raw Zurich CSVs in `data/raw/` (see section 1); Route race and What-if work without them. Open each mode once before presenting: the first 3D launch builds the scene.
+
+2D runs in the same pygame window; in 3D, Esc closes Blender and brings you back to the menu.
+
+| Mode | What it shows | Keys |
+|---|---|---|
+| **1 Stoplight lab** | The real Zurich intersection. West (1), signal `sg1`, is in focus: click any car to see the cycle it lands in (a prediction until it gets there), otherwise the last car's (`Red 36s \| Green 14s \| Cycle 50s`), the second it arrived, and its wait `W = max(R - U, 0)`; the average wait seen vs the model's expected wait; the Zurich data (12,636 cycles, average red and green, expected wait about 13 s); and why long cycles get picked more (pick chance = cycle length / total length). | Click a car, Space, Up/Down |
+| **2 Route race** | Local streets vs Highway, one car each, both leaving at 08:00. Each light shows the cycle the car drew and its wait. Per route: free-flow time, stoplight delay so far, trip time, ETA, the running average and P90 of every trip so far, and `main.py`'s 10,000-run result read from `outputs/tables/route_summary.csv`. | Space, Up/Down, R new run, F add 100 trips |
+| **3 What-if** | Change the number of stoplights (0, 2, 4, 6, 8), the red-light length (0.75x to 1.5x), the route and the runs shown, then press R: `main.py`'s `simulate_route` reruns 10,000 trips with the same seed, and a chart shows how the average and P90 moved. | 1-4 change a setting, R rerun, Space, Up/Down |
+
+Every mode also runs on its own:
 
 ```powershell
-python visualize.py
+python intersection.py --date 2019-01-08 --start 07:00   # 2D stoplight lab (needs the raw CSVs)
+python visualize.py                                       # 2D route race
+python whatif.py                                          # 2D what-if
+python live_3d.py lab | race | whatif                     # 3D (add --rebuild after changing the simulation)
 ```
 
-Each lane is one Monte Carlo run: the car drives each segment at its average speed and stops at red lights for exactly the model's waiting time `W = MAX(R_i - U, 0)`. Lights are spread evenly within each segment for display; the model itself only uses their count. Controls: Space pause, Up/Down speed, R new runs, Esc quit. Options: `--runs-per-route 1-5`, `--speed 30`, `--seed 42`.
+How each view uses the model: the cars in Route Race and What-If are planned by `trips.py` with `main.py`'s own `road_time_seconds`, `sample_phase_pairs` and `calculate_signal_wait`; lights are spread evenly along each segment, since the model only uses their count. What-If's numbers come straight from `simulate_route` and `summarize_route`. In the Stoplight Lab the lights replay the log second by second; simulated cars arrive at the rate each approach's loop detector counted (the west approach has no detector, so it reuses the east rate), stop on red, queue, and leave together on green with no clearance delay, as in the model. Its model prediction is `expected_mean_signal_wait` for that morning's `sg1` cycles. Bicycle, pedestrian and tram signals are not drawn.
 
-Replay the real Zurich intersection (needs the four raw CSVs in `data/raw/`):
-
-```powershell
-python intersection.py --date 2019-01-08 --start 07:00
-```
-
-A top-down view of the four-leg intersection from Genser et al. (2023), Fig. 3. The vehicle lights (sg1, sg2, sg4, sg5, sg6) replay the dataset second by second. Cars are simulated: they arrive at random at the rate each approach's loop detector counted in the same 3-hour window (the west approach has no detector, so it reuses the east rate), stop on red, queue, and leave together on green, with no queue-clearance delay, as in the model. The side panel compares each approach's average wait with the model's expected sg1 wait for the same morning. Bicycle, pedestrian and tram signals are not drawn.
-
-Explore the intersection live in 3D (Blender 5.x):
+The 3D views: `export_3d.py` records the Stoplight Lab simulation per frame (`outputs/blender/animation.json`) and `blender_scene.py` builds `intersection_3d.blend`; `blender_routes.py` builds the road scene `routes_3d.blend`, and `blender_routes_live.py` drives Route Race and What-If live inside Blender with the same model code. Roads are drawn 20 m per km so both fit; times are not scaled. To render the intersection to a video instead (needs ffmpeg on PATH):
 
 ```powershell
-python live_3d.py            # add --rebuild after changing the simulation
-```
-
-Opens Blender full-screen on a looping 3D replay: real signal states drive the lamps, simulated cars queue and go. A data panel shows the clock, each light's state and countdown to its next change (from the log), queue lengths, running average waits per approach, and the model's expected sg1 wait; labels float above each signal head. Space play/pause, scroll zoom, middle-drag orbit, Shift+` to fly with WASD.
-
-Or render it as a video (plus ffmpeg on PATH for the MP4):
-
-```powershell
-python export_3d.py                     # simulate and save frames to outputs/blender/animation.json
+python export_3d.py
 & "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --python blender_scene.py -- --render
 ```
 
-`export_3d.py` runs the same simulation as `intersection.py` (real signal states, detector-rate arrivals) and records every car and signal change per video frame (`--seconds 150 --speed 2 --fps 30` by default). `blender_scene.py` builds the junction (roads, crosswalks, sidewalks, illustrative buildings and trees, signal heads whose lamps follow the data, cars with brake lights while stopped). It saves `outputs/blender/intersection_3d.blend`; `--render` also writes `outputs/blender/intersection_3d.mp4` with a clock overlay. Use `--still 600` to render one test frame. Lane widths and road lengths are scaled for the camera; the buildings are decoration, not the real site.
+Recordings: `outputs/videos/intersection_2d.mp4`, `intersection_3d_live.mp4` and `routes_3d_live.mp4`.
 
 To change the number of runs or random seed:
 
@@ -191,14 +204,17 @@ stochastic-model-of-traffic/
 ├── outputs/
 │   ├── figures/
 │   ├── tables/
-│   ├── videos/                      # 2D and 3D intersection recordings
+│   ├── videos/                      # 2D and 3D stoplight lab, 3D route race recordings
 │   └── results_summary.md
 ├── assets/fonts/                    # fonts for the 2D and 3D views
 ├── main.py                          # the model: simulation, verification, tables, figures
-├── visualize.py                     # live route view (pygame)
-├── intersection.py                  # 2D intersection replay (pygame, needs raw files)
-├── export_3d.py, blender_scene.py   # 3D render (Blender)
-├── live_3d.py, blender_live.py      # live 3D view (Blender)
+├── demo.py                          # presentation menu: Stoplight lab, Route race, What-if, in 2D or 3D
+├── trips.py                         # trip planning, running stats and what-if reruns on main.py's functions
+├── intersection.py, visualize.py, whatif.py, ui2d.py  # the 2D modes (pygame)
+├── live_3d.py                       # opens a 3D mode in Blender
+├── export_3d.py, blender_scene.py, blender_live.py    # 3D stoplight lab
+├── blender_routes.py, blender_routes_live.py          # 3D route race and what-if
+├── blender_ui.py                    # overlay drawing shared by the 3D modes
 ├── tests/
 └── requirements.txt
 ```
